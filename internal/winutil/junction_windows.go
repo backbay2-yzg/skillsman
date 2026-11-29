@@ -3,16 +3,22 @@
 package winutil
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 )
 
-// CreateJunction creates a Windows NTFS directory junction without requiring admin privileges.
+// CreateJunction creates a Windows NTFS directory junction via Win32 FSCTL_SET_REPARSE_POINT without admin privileges or cmd.exe.
 func CreateJunction(linkPath, targetPath string) error {
+	if strings.ContainsRune(linkPath, 0) || strings.ContainsRune(targetPath, 0) {
+		return fmt.Errorf("invalid null byte in path")
+	}
 	absLink, err := filepath.Abs(linkPath)
 	if err != nil {
 		return err
@@ -31,28 +37,109 @@ func CreateJunction(linkPath, targetPath string) error {
 	if !st.IsDir() {
 		return fmt.Errorf("target path is not a directory: %s", absTarget)
 	}
-	if strings.Contains(absLink, `"`) || strings.Contains(absTarget, `"`) {
-		return fmt.Errorf("invalid quote character in path")
+	if _, err := os.Lstat(absLink); err == nil {
+		return fmt.Errorf("junction path already exists: %s", absLink)
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(absLink), 0755); err != nil {
 		return err
 	}
-
-	cmd := exec.Command("cmd")
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow: true,
-		CmdLine:    fmt.Sprintf(`cmd /c mklink /J "%s" "%s"`, absLink, absTarget),
+	if err := os.Mkdir(absLink, 0755); err != nil {
+		return err
 	}
-	out, err := cmd.CombinedOutput()
+	cleanupDir := true
+	defer func() {
+		if cleanupDir {
+			_ = os.Remove(absLink)
+		}
+	}()
+
+	printName := absTarget
+	var subName string
+	switch {
+	case strings.HasPrefix(absTarget, `\\?\UNC\`):
+		printName = `\\` + absTarget[8:]
+		subName = `\??\UNC\` + absTarget[8:]
+	case strings.HasPrefix(absTarget, `\\?\`):
+		printName = absTarget[4:]
+		subName = `\??\` + absTarget[4:]
+	case strings.HasPrefix(absTarget, `\\`):
+		subName = `\??\UNC\` + absTarget[2:]
+	default:
+		subName = `\??\` + absTarget
+	}
+
+	subU16 := utf16.Encode([]rune(subName))
+	printU16 := utf16.Encode([]rune(printName))
+	subLen := len(subU16) * 2
+	printLen := len(printU16) * 2
+	reparseDataLen := 8 + subLen + 2 + printLen + 2
+	buf := make([]byte, 8+reparseDataLen)
+	if len(buf) > windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE {
+		return fmt.Errorf("junction target path exceeds reparse buffer size")
+	}
+
+	binary.LittleEndian.PutUint32(buf[0:4], windows.IO_REPARSE_TAG_MOUNT_POINT)
+	binary.LittleEndian.PutUint16(buf[4:6], uint16(reparseDataLen))
+	binary.LittleEndian.PutUint16(buf[6:8], 0)
+	binary.LittleEndian.PutUint16(buf[8:10], 0)
+	binary.LittleEndian.PutUint16(buf[10:12], uint16(subLen))
+	binary.LittleEndian.PutUint16(buf[12:14], uint16(subLen+2))
+	binary.LittleEndian.PutUint16(buf[14:16], uint16(printLen))
+
+	pos := 16
+	for _, ch := range subU16 {
+		binary.LittleEndian.PutUint16(buf[pos:pos+2], ch)
+		pos += 2
+	}
+	pos += 2 // NUL terminator
+	for _, ch := range printU16 {
+		binary.LittleEndian.PutUint16(buf[pos:pos+2], ch)
+		pos += 2
+	}
+
+	linkPtr, err := windows.UTF16PtrFromString(absLink)
 	if err != nil {
-		return fmt.Errorf("mklink /J failed: %v (%s)", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	h, err := windows.CreateFile(
+		linkPtr,
+		windows.GENERIC_WRITE,
+		0,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return fmt.Errorf("open junction directory %s: %w", absLink, err)
+	}
+	var bytesReturned uint32
+	devErr := windows.DeviceIoControl(
+		h,
+		windows.FSCTL_SET_REPARSE_POINT,
+		&buf[0],
+		uint32(len(buf)),
+		nil,
+		0,
+		&bytesReturned,
+		nil,
+	)
+	closeErr := windows.CloseHandle(h)
+	if devErr != nil {
+		return fmt.Errorf("FSCTL_SET_REPARSE_POINT failed: %w", devErr)
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 
 	ok, err := IsJunction(absLink)
 	if err != nil || !ok {
 		return fmt.Errorf("created path is not a valid junction: %s", absLink)
 	}
+	cleanupDir = false
 	return nil
 }
 

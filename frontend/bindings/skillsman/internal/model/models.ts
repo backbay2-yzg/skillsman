@@ -204,6 +204,19 @@ export interface MatrixSnapshot {
 }
 
 /**
+ * NavPosition configures navigation bar placement.
+ */
+export enum NavPosition {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    NavLeft = "left",
+    NavTop = "top",
+};
+
+/**
  * Project represents a local code repository/workspace with independent skill & workflow configuration.
  */
 export interface Project {
@@ -308,6 +321,7 @@ export interface Settings {
     "theme": ThemeMode;
     "followSystemAccent": boolean;
     "language": Language;
+    "navPosition": NavPosition;
     "customStoreRoot": string;
     "closeToTray": boolean;
     "autoStart": boolean;

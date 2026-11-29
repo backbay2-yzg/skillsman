@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { EyeOff, Globe, Check, AlertTriangle, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EyeOff, Globe, Check, AlertTriangle, Plus, SearchX } from 'lucide-react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
-import type { MatrixCell, MatrixRow, MatrixSnapshot } from '../../bindings/skillsman/internal/model/models';
+import type { MatrixCell, MatrixRow, MatrixSnapshot, SyncSummary } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { formatDeployMode, formatMsg, formatTraceSource } from '../i18n/translations';
 import { Badge, EmptyState, PageHeader, SegmentedControl } from '../components/FluentUI';
 
 export const MatrixPage: React.FC = () => {
@@ -12,6 +13,8 @@ export const MatrixPage: React.FC = () => {
   const [kindFilter, setKindFilter] = useState<'all' | 'skill' | 'workflow'>('all');
   const [search, setSearch] = useState('');
   const [matrix, setMatrix] = useState<MatrixSnapshot | null>(null);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const matrixSeqRef = useRef(0);
 
   const projects = snapshot?.state.projects ?? [];
   const selectedProjObj = useMemo(
@@ -20,121 +23,177 @@ export const MatrixPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!projectId && projects.length > 0) {
+    if (projects.length === 0) {
+      if (projectId) setProjectId('');
+      return;
+    }
+    if (!projectId || !projects.some((p) => p.id === projectId)) {
       setProjectId(projects[0].id);
     }
   }, [projects, projectId]);
 
-  const loadMatrix = async () => {
+  const loadMatrix = useCallback(async () => {
+    const seq = ++matrixSeqRef.current;
     try {
       const m = await SkillsService.GetMatrix(scope, selectedProjObj?.id ?? '');
+      if (seq !== matrixSeqRef.current) return;
       setMatrix(m);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      if (seq === matrixSeqRef.current) {
+        notify(err?.message || String(err), 'error');
+      }
     }
-  };
+  }, [scope, selectedProjObj?.id, notify]);
 
   useEffect(() => {
     void loadMatrix();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope, selectedProjObj?.id, snapshot]);
+  }, [loadMatrix, snapshot]);
 
+  const allRows = matrix?.rows ?? [];
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (matrix?.rows ?? []).filter((r) => {
+    return allRows.filter((r) => {
       if (kindFilter !== 'all' && r.kind !== kindFilter) return false;
       if (!q) return true;
       return r.name.toLowerCase().includes(q) || r.slug.toLowerCase().includes(q);
     });
-  }, [matrix?.rows, kindFilter, search]);
+  }, [allRows, kindFilter, search]);
+
+  const reportSyncSummary = (res: SyncSummary | undefined) => {
+    if (res?.errors && res.errors.length > 0) {
+      notify(
+        formatMsg(t.common.syncPartialErrorsToast, {
+          count: res.errors.length,
+          first: res.errors[0],
+        }),
+        'error'
+      );
+    }
+  };
 
   const handleGlobalRowToggle = async (row: MatrixRow) => {
+    const key = `row-global-${row.kind}-${row.id}`;
+    if (pendingKey) return;
+    setPendingKey(key);
     try {
-      if (row.kind === 'workflow') {
-        await SkillsService.ToggleGlobalWorkflow(row.id, !row.globalBound);
-      } else {
-        await SkillsService.ToggleGlobalSkill(row.id, !row.globalBound);
-      }
+      const res =
+        row.kind === 'workflow'
+          ? await SkillsService.ToggleGlobalWorkflow(row.id, !row.globalBound)
+          : await SkillsService.ToggleGlobalSkill(row.id, !row.globalBound);
+      reportSyncSummary(res);
       await refresh();
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setPendingKey(null);
     }
   };
 
   const handleProjectWideToggle = async (row: MatrixRow) => {
-    if (!selectedProjObj) return;
+    if (!selectedProjObj || pendingKey) return;
+    const key = `row-proj-${row.kind}-${row.id}`;
+    setPendingKey(key);
     try {
       const bound =
         row.kind === 'workflow'
           ? (selectedProjObj.workflowIds ?? []).includes(row.id)
           : (selectedProjObj.directSkillIds ?? []).includes(row.id);
-      if (row.kind === 'workflow') {
-        await SkillsService.ToggleProjectWorkflow(selectedProjObj.id, '', row.id, !bound);
-      } else {
-        await SkillsService.ToggleProjectSkill(selectedProjObj.id, '', row.id, !bound);
-      }
+      const res =
+        row.kind === 'workflow'
+          ? await SkillsService.ToggleProjectWorkflow(selectedProjObj.id, '', row.id, !bound)
+          : await SkillsService.ToggleProjectSkill(selectedProjObj.id, '', row.id, !bound);
+      reportSyncSummary(res);
       await refresh();
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setPendingKey(null);
     }
   };
 
   const handleCellClick = async (row: MatrixRow, cell: MatrixCell) => {
+    const key = `cell-${row.kind}-${row.id}-${cell.agentId}`;
+    if (pendingKey) return;
+    setPendingKey(key);
+    const sources = cell.sources ?? [];
     try {
-      if (scope === 'global') {
-        // In Global view, clicking an agent cell toggles global mute for that agent
-        const nextMuted = !cell.muted;
+      let res: SyncSummary | undefined;
+      if (scope === 'global' || scope === 'user') {
         if (row.kind === 'workflow') {
-          await SkillsService.ToggleAgentGlobalWorkflowMute(cell.agentId, row.id, nextMuted);
-        } else {
-          await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, nextMuted);
-        }
-      } else if (scope === 'user') {
-        if (cell.muted) {
-          if (row.kind === 'workflow') {
-            await SkillsService.ToggleAgentGlobalWorkflowMute(cell.agentId, row.id, false);
+          if (cell.muted) {
+            res = await SkillsService.ToggleAgentGlobalWorkflowMute(cell.agentId, row.id, false);
+          } else if (scope === 'user' && cell.direct) {
+            res = await SkillsService.ToggleAgentUserWorkflow(cell.agentId, row.id, false);
+          } else if (cell.inherited || row.globalBound) {
+            res = await SkillsService.ToggleAgentGlobalWorkflowMute(cell.agentId, row.id, true);
           } else {
-            await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, false);
-          }
-        } else if (cell.direct) {
-          if (row.kind === 'workflow') {
-            await SkillsService.ToggleAgentUserWorkflow(cell.agentId, row.id, false);
-          } else {
-            await SkillsService.ToggleAgentUserSkill(cell.agentId, row.id, false);
-          }
-        } else if (cell.inherited) {
-          if (row.kind === 'workflow') {
-            await SkillsService.ToggleAgentGlobalWorkflowMute(cell.agentId, row.id, true);
-          } else {
-            await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, true);
+            res = await SkillsService.ToggleAgentUserWorkflow(cell.agentId, row.id, !cell.direct);
           }
         } else {
-          if (row.kind === 'workflow') {
-            await SkillsService.ToggleAgentUserWorkflow(cell.agentId, row.id, true);
+          const hasGlobalSource =
+            row.globalBound ||
+            sources.includes('global') ||
+            sources.some((s) => s.startsWith('workflow:'));
+          const hasUserWorkflowSource = sources.some((s) => s.startsWith('user-workflow:'));
+
+          if (cell.muted) {
+            res = await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, false);
+          } else if (scope === 'user' && cell.direct) {
+            res = await SkillsService.ToggleAgentUserSkill(cell.agentId, row.id, false);
+          } else if (scope === 'global' && hasGlobalSource) {
+            res = await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, true);
+          } else if (scope === 'user' && hasGlobalSource && !cell.direct) {
+            res = await SkillsService.ToggleAgentGlobalMute(cell.agentId, row.id, true);
+          } else if (hasUserWorkflowSource && !cell.direct) {
+            notify(t.matrix.userWorkflowHint, 'info');
+            return;
           } else {
-            await SkillsService.ToggleAgentUserSkill(cell.agentId, row.id, true);
+            res = await SkillsService.ToggleAgentUserSkill(cell.agentId, row.id, !cell.direct);
           }
         }
       } else if (scope === 'project' && selectedProjObj) {
         if (row.kind === 'workflow') {
-          const ov = selectedProjObj.agentOverrides?.[cell.agentId];
-          const extra = (ov?.extraWorkflowIds ?? []).includes(row.id);
-          await SkillsService.ToggleProjectWorkflow(selectedProjObj.id, cell.agentId, row.id, !extra);
-        } else {
           if (cell.muted) {
-            await SkillsService.ToggleProjectSkillMute(selectedProjObj.id, cell.agentId, row.id, false);
+            res = await SkillsService.ToggleProjectWorkflowMute(selectedProjObj.id, cell.agentId, row.id, false);
           } else if (cell.direct) {
-            await SkillsService.ToggleProjectSkill(selectedProjObj.id, cell.agentId, row.id, false);
+            res = await SkillsService.ToggleProjectWorkflow(selectedProjObj.id, cell.agentId, row.id, false);
           } else if (cell.inherited) {
-            await SkillsService.ToggleProjectSkillMute(selectedProjObj.id, cell.agentId, row.id, true);
+            res = await SkillsService.ToggleProjectWorkflowMute(selectedProjObj.id, cell.agentId, row.id, true);
           } else {
-            await SkillsService.ToggleProjectSkill(selectedProjObj.id, cell.agentId, row.id, true);
+            res = await SkillsService.ToggleProjectWorkflow(selectedProjObj.id, cell.agentId, row.id, true);
+          }
+        } else {
+          const ov = selectedProjObj.agentOverrides?.[cell.agentId];
+          const ovMutedSkill = (ov?.mutedSkillIds ?? []).includes(row.id);
+          const hasProjectBaseSource =
+            sources.includes('project-direct') || sources.some((s) => s.startsWith('workflow:'));
+          const hasAgentWorkflowSource = sources.some((s) => s.startsWith('agent-workflow:'));
+
+          if (cell.muted) {
+            if (ovMutedSkill) {
+              res = await SkillsService.ToggleProjectSkillMute(selectedProjObj.id, cell.agentId, row.id, false);
+            } else {
+              // Handles both project excludedSkillIds and agent mutedWorkflowIds overrides
+              res = await SkillsService.ToggleProjectSkill(selectedProjObj.id, cell.agentId, row.id, true);
+            }
+          } else if (cell.direct) {
+            res = await SkillsService.ToggleProjectSkill(selectedProjObj.id, cell.agentId, row.id, false);
+          } else if (hasProjectBaseSource) {
+            res = await SkillsService.ToggleProjectSkillMute(selectedProjObj.id, cell.agentId, row.id, true);
+          } else if (hasAgentWorkflowSource) {
+            notify(t.matrix.agentWorkflowHint, 'info');
+            return;
+          } else {
+            res = await SkillsService.ToggleProjectSkill(selectedProjObj.id, cell.agentId, row.id, true);
           }
         }
       }
+      reportSyncSummary(res);
       await refresh();
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setPendingKey(null);
     }
   };
 
@@ -209,11 +268,29 @@ export const MatrixPage: React.FC = () => {
             </button>
           }
         />
-      ) : filteredRows.length === 0 ? (
+      ) : allRows.length === 0 ? (
         <EmptyState
           icon={<Globe size={22} />}
           title={t.matrix.title}
           description={t.matrix.noItems}
+        />
+      ) : filteredRows.length === 0 ? (
+        <EmptyState
+          icon={<SearchX size={22} />}
+          title={t.common.noMatchingItems}
+          description={t.matrix.searchPlaceholder}
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setKindFilter('all');
+                setSearch('');
+              }}
+              className="fluent-btn"
+            >
+              {t.common.clearFilters}
+            </button>
+          }
         />
       ) : (
         <div className="fluent-card overflow-hidden">
@@ -221,12 +298,15 @@ export const MatrixPage: React.FC = () => {
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-[var(--divider)]" style={{ background: 'var(--card-subtle)' }}>
-                  <th className="py-2.5 px-4 text-[12px] font-semibold text-[var(--text-secondary)] min-w-[230px]">
-                    Skill / Workflow
+                  <th
+                    className="sticky left-0 z-10 py-2.5 px-4 text-[12px] font-semibold text-[var(--text-secondary)] min-w-[230px] max-w-[280px] border-r border-[var(--divider)]"
+                    style={{ background: 'var(--drawer-bg)' }}
+                  >
+                    {t.matrix.colItem}
                   </th>
                   {(scope === 'global' || scope === 'project') && (
                     <th className="py-2.5 px-3 text-[12px] font-semibold text-[var(--text-secondary)] text-center w-[96px]">
-                      {scope === 'global' ? t.matrix.globalBound : 'Project'}
+                      {scope === 'global' ? t.matrix.globalBound : t.matrix.projectCol}
                     </th>
                   )}
                   {agents.map((a) => (
@@ -236,7 +316,7 @@ export const MatrixPage: React.FC = () => {
                     >
                       <div className="truncate">{a.name}</div>
                       <div className="text-[10.5px] font-normal text-[var(--text-muted)]">
-                        {a.defaultDeployMode}
+                        {formatDeployMode(a.defaultDeployMode, t)}
                       </div>
                     </th>
                   ))}
@@ -255,7 +335,10 @@ export const MatrixPage: React.FC = () => {
                       key={row.kind + '-' + row.id}
                       className="border-b border-[var(--divider)] last:border-b-0 hover:bg-[var(--card-subtle)] transition-colors"
                     >
-                      <td className="py-2.5 px-4">
+                      <td
+                        className="sticky left-0 z-10 py-2.5 px-4 max-w-[280px] border-r border-[var(--divider)]"
+                        style={{ background: 'var(--drawer-bg)' }}
+                      >
                         <div className="flex items-center gap-2 min-w-0">
                           {row.kind === 'workflow' ? (
                             <span
@@ -266,7 +349,8 @@ export const MatrixPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => row.kind === 'skill' && openSkillDrawer(row.id)}
-                            className={`text-[13px] font-medium truncate text-left ${
+                            title={row.name}
+                            className={`text-[13px] font-medium min-w-0 truncate text-left ${
                               row.kind === 'skill'
                                 ? 'hover:text-[var(--accent)] cursor-pointer'
                                 : 'cursor-default'
@@ -274,8 +358,8 @@ export const MatrixPage: React.FC = () => {
                           >
                             {row.name}
                           </button>
-                          <Badge tone={row.kind === 'workflow' ? 'accent' : 'neutral'}>
-                            {row.kind === 'workflow' ? 'WF' : row.slug}
+                          <Badge tone={row.kind === 'workflow' ? 'accent' : 'neutral'} className="shrink-0">
+                            {row.kind === 'workflow' ? t.matrix.workflowBadge : row.slug}
                           </Badge>
                         </div>
                       </td>
@@ -284,8 +368,9 @@ export const MatrixPage: React.FC = () => {
                         <td className="py-2 px-3 text-center">
                           <button
                             type="button"
+                            disabled={pendingKey !== null}
                             onClick={() => void handleGlobalRowToggle(row)}
-                            className="px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors border"
+                            className="px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors border disabled:opacity-60"
                             style={
                               row.globalBound
                                 ? {
@@ -309,8 +394,9 @@ export const MatrixPage: React.FC = () => {
                         <td className="py-2 px-3 text-center">
                           <button
                             type="button"
+                            disabled={pendingKey !== null}
                             onClick={() => void handleProjectWideToggle(row)}
-                            className="px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors border"
+                            className="px-2.5 py-1 rounded-md text-[11.5px] font-medium cursor-pointer transition-colors border disabled:opacity-60"
                             style={
                               projectWideBound
                                 ? {
@@ -367,9 +453,14 @@ export const MatrixPage: React.FC = () => {
                           <td key={cell.agentId} className="py-2 px-3 text-center">
                             <button
                               type="button"
-                              title={(cell.sources ?? []).join(', ') || label}
+                              disabled={pendingKey !== null}
+                              title={
+                                (cell.sources ?? [])
+                                  .map((s) => formatTraceSource(s, t))
+                                  .join(', ') || label
+                              }
                               onClick={() => void handleCellClick(row, cell)}
-                              className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-medium border cursor-pointer min-w-[78px] transition-opacity hover:opacity-85"
+                              className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-medium border cursor-pointer min-w-[78px] transition-opacity hover:opacity-85 disabled:opacity-60"
                               style={{ background: bg, color: fg, borderColor: border }}
                             >
                               {icon}

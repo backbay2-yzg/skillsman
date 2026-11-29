@@ -2,6 +2,20 @@ export type DocLocale = 'zh-CN' | 'en-US';
 
 export type DocTab = 'guide' | 'features';
 
+export type DocGroupId = 'start' | 'guides' | 'reference';
+
+export type DocChapterId =
+  | 'welcome'
+  | 'quickstart'
+  | 'scopes'
+  | 'create-adopt'
+  | 'projects'
+  | 'workflows'
+  | 'troubleshoot'
+  | 'ui-reference'
+  | 'agents-table'
+  | 'mechanisms';
+
 export type AppNavTarget =
   | 'dashboard'
   | 'matrix'
@@ -12,15 +26,6 @@ export type AppNavTarget =
   | 'agents'
   | 'settings'
   | 'docs';
-
-export interface ConceptCard {
-  id: string;
-  badge: string;
-  title: string;
-  analogy: string;
-  summary: string;
-  details: string[];
-}
 
 export interface ScopeLayerDoc {
   id: 'store' | 'global' | 'user' | 'project';
@@ -40,46 +45,6 @@ export interface MatrixBadgeLegend {
   clickAction: string;
 }
 
-export interface TutorialStep {
-  title: string;
-  detail: string;
-  uiPath: string;
-  targetTab?: AppNavTarget;
-  targetLabel?: string;
-  tip?: string;
-}
-
-export interface TutorialCase {
-  id: string;
-  badge: string;
-  title: string;
-  duration: string;
-  scenario: string;
-  goal: string;
-  steps: TutorialStep[];
-  verify: string;
-  advancedNote: {
-    title: string;
-    bullets: string[];
-  };
-  relatedRoles: string[];
-}
-
-export interface RoleTrack {
-  id: string;
-  badge: string;
-  title: string;
-  subtitle: string;
-  persona: string;
-  outcome: string;
-  recommendedCaseIds: string[];
-  checklist: {
-    label: string;
-    caseId: string;
-    targetTab?: AppNavTarget;
-  }[];
-}
-
 export interface FeatureControlDoc {
   name: string;
   desc: string;
@@ -88,15 +53,10 @@ export interface FeatureControlDoc {
 export interface FeatureModuleDoc {
   id: string;
   navTab: AppNavTarget;
-  badge: string;
   title: string;
   summary: string;
   controls: FeatureControlDoc[];
-  tips: string[];
-}
-
-export interface MechanismTableRow {
-  cols: string[];
+  tip?: string;
 }
 
 export interface MechanismSection {
@@ -108,7 +68,7 @@ export interface MechanismSection {
   bullets?: string[];
   table?: {
     headers: string[];
-    rows: MechanismTableRow[];
+    rows: string[][];
   };
   codeBlock?: {
     label: string;
@@ -128,7 +88,8 @@ export interface AgentPresetDoc {
 
 export interface SkillTemplateDoc {
   id: string;
-  badge: string;
+  badgeZh: string;
+  badgeEn: string;
   titleZh: string;
   titleEn: string;
   descZh: string;
@@ -136,24 +97,155 @@ export interface SkillTemplateDoc {
   code: string;
 }
 
+export type DocBlock =
+  | {
+      kind: 'flow';
+      title?: string;
+      nodes: { step: string; title: string; desc: string }[];
+    }
+  | {
+      kind: 'concepts';
+      title?: string;
+      items: { label: string; title: string; analogy: string; desc: string }[];
+    }
+  | {
+      kind: 'goals';
+      title: string;
+      items: {
+        title: string;
+        desc: string;
+        targetChapter: DocChapterId;
+        actionLabel: string;
+      }[];
+    }
+  | { kind: 'sandbox' }
+  | {
+      kind: 'steps';
+      title?: string;
+      items: {
+        title: string;
+        desc: string;
+        uiPath?: string;
+        targetTab?: AppNavTarget;
+        targetLabel?: string;
+        tip?: string;
+      }[];
+    }
+  | {
+      kind: 'callout';
+      tone: 'info' | 'success' | 'warning';
+      title: string;
+      body: string;
+    }
+  | {
+      kind: 'scope-explorer';
+      title?: string;
+      subtitle?: string;
+      layers: ScopeLayerDoc[];
+    }
+  | {
+      kind: 'legend';
+      title: string;
+      subtitle?: string;
+      items: MatrixBadgeLegend[];
+    }
+  | {
+      kind: 'table';
+      title?: string;
+      subtitle?: string;
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      kind: 'topics';
+      items: {
+        id: string;
+        title: string;
+        desc: string;
+        bullets?: string[];
+        targetTab?: AppNavTarget;
+        targetLabel?: string;
+        tip?: string;
+      }[];
+    }
+  | {
+      kind: 'details';
+      title: string;
+      bullets: string[];
+    }
+  | {
+      kind: 'templates';
+      title: string;
+      subtitle?: string;
+    }
+  | {
+      kind: 'modules';
+      items: FeatureModuleDoc[];
+    }
+  | {
+      kind: 'agents-table';
+      headers: [string, string, string, string, string];
+    }
+  | {
+      kind: 'mechanisms';
+      items: MechanismSection[];
+    };
+
+export interface DocGroup {
+  id: DocGroupId;
+  label: string;
+  chapters: DocChapterId[];
+}
+
+export interface DocChapter {
+  id: DocChapterId;
+  group: DocGroupId;
+  navTitle: string;
+  eyebrow: string;
+  title: string;
+  lead: string;
+  readTime?: string;
+  headerAction?: {
+    label: string;
+    targetTab: AppNavTarget;
+  };
+  blocks: DocBlock[];
+}
+
 export interface LocalizedDocs {
   locale: DocLocale;
-  hero: {
-    badge: string;
-    title: string;
-    subtitle: string;
-    tabGuide: string;
-    tabFeatures: string;
+  meta: {
+    pageTitle: string;
+    pageSubtitle: string;
+    brandTitle: string;
+    offlineBadge: string;
     openBrowserBtn: string;
     searchPlaceholder: string;
-    progressLabel: string;
-    resetProgressBtn: string;
+    clearSearch: string;
+    noSearchMatches: string;
+    searchResultsTitle: string;
+    searchBackBtn: string;
+    searchActiveBanner: string;
+    prevChapterLabel: string;
+    nextChapterLabel: string;
+    tocSelectLabel: string;
+    openPageBtn: string;
+    expandDetails: string;
+    collapseDetails: string;
+    copyBtn: string;
+    copiedText: string;
+    tipPrefix: string;
+    scopeWhenPrefix: string;
+    themeSystem: string;
+    themeLight: string;
+    themeDark: string;
   };
   sandbox: {
     badge: string;
     title: string;
     descReady: string;
     descExists: string;
+    offlineHint: string;
     createBtn: string;
     openDrawerBtn: string;
     goMatrixBtn: string;
@@ -161,55 +253,6 @@ export interface LocalizedDocs {
     createdToast: string;
     cleanedToast: string;
   };
-  guide: {
-    conceptsTitle: string;
-    conceptsSubtitle: string;
-    concepts: ConceptCard[];
-    scopeDiagramTitle: string;
-    scopeDiagramSubtitle: string;
-    scopeLayers: ScopeLayerDoc[];
-    matrixLegendTitle: string;
-    matrixLegendSubtitle: string;
-    matrixLegend: MatrixBadgeLegend[];
-    routeSwitchLabelA: string;
-    routeSwitchLabelB: string;
-    routeADesc: string;
-    routeBDesc: string;
-    cases: TutorialCase[];
-    roles: RoleTrack[];
-    roleGoCaseBtn: string;
-    templatesTitle: string;
-    templatesSubtitle: string;
-    copyBtn: string;
-    copiedText: string;
-    stepJumpPrefix: string;
-    verifyLabel: string;
-    doneCheckboxLabel: string;
-    doneBadge: string;
-  };
-  features: {
-    tocModulesTitle: string;
-    tocMechanismsTitle: string;
-    tocAgentsTitle: string;
-    modulesTitle: string;
-    modulesSubtitle: string;
-    openPageBtn: string;
-    tipsLabel: string;
-    modules: FeatureModuleDoc[];
-    agentsTitle: string;
-    agentsSubtitle: string;
-    agentsHeaders: [string, string, string, string, string];
-    mechanismsTitle: string;
-    mechanismsSubtitle: string;
-    mechanisms: MechanismSection[];
-  };
-  ui: {
-    noSearchMatches: string;
-    clearSearch: string;
-    themeSystem: string;
-    themeLight: string;
-    themeDark: string;
-    langSwitchLabel: string;
-    offlineBadge: string;
-  };
+  groups: DocGroup[];
+  chapters: DocChapter[];
 }

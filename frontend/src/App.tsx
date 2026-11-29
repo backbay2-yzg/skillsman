@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, CheckCircle2, AlertTriangle, Info, AlertCircle } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
+import { NavPosition } from '../bindings/skillsman/internal/model/models';
 import { TitleBar } from './components/TitleBar';
 import { NavRail } from './components/NavRail';
 import { SkillDrawer } from './components/SkillDrawer';
@@ -50,7 +51,9 @@ const ToastOverlay: React.FC = () => {
 };
 
 const MainShell: React.FC = () => {
-  const { activeTab, loading } = useApp();
+  const { activeTab, loading, navPosition, t } = useApp();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const isTopNav = navPosition === NavPosition.NavTop;
 
   const renderPage = () => {
     switch (activeTab) {
@@ -79,11 +82,20 @@ const MainShell: React.FC = () => {
     <div className="h-screen w-screen flex flex-col fluent-shell overflow-hidden">
       <TitleBar />
       <div className="flex-1 flex min-h-0">
-        <NavRail />
-        <main className="flex-1 min-w-0 fluent-canvas p-6 overflow-y-auto fluent-scroll">
+        {!isTopNav && (
+          <NavRail
+            collapsed={sidebarCollapsed}
+            onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+          />
+        )}
+        <main
+          className={`flex-1 min-w-0 p-6 overflow-y-auto fluent-scroll ${
+            isTopNav ? 'fluent-canvas-top' : 'fluent-canvas'
+          }`}
+        >
           {loading ? (
             <div className="h-full flex items-center justify-center text-[13px] text-[var(--text-secondary)]">
-              Loading SkillsMan...
+              {t.loadingApp}
             </div>
           ) : (
             renderPage()

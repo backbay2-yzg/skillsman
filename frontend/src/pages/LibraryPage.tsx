@@ -7,10 +7,12 @@ import {
   BookOpen,
   BookMarked,
   ArrowUpCircle,
+  SearchX,
 } from 'lucide-react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import type { LocalDetectedSkill } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { formatMsg, formatSkillSource } from '../i18n/translations';
 import { Badge, EmptyState, Modal, PageHeader, SegmentedControl } from '../components/FluentUI';
 import { CreateSkillModal } from '../components/CreateSkillModal';
 
@@ -24,6 +26,7 @@ export const LibraryPage: React.FC = () => {
   const [detectedLocal, setDetectedLocal] = useState<LocalDetectedSkill[]>([]);
   const [selectedAdoptPaths, setSelectedAdoptPaths] = useState<Set<string>>(new Set());
   const [adopting, setAdopting] = useState(false);
+  const [busyAction, setBusyAction] = useState<'scan' | 'folder' | 'zip' | null>(null);
 
   const skills = snapshot?.state.skills ?? [];
 
@@ -42,30 +45,40 @@ export const LibraryPage: React.FC = () => {
   }, [skills, search, sourceFilter]);
 
   const handleImportFolder = async () => {
+    if (busyAction) return;
+    setBusyAction('folder');
     try {
       const sk = await SkillsService.ImportSkillFolder();
       if (sk) {
         await refresh();
-        notify(`Imported ${sk.name}`, 'success');
+        notify(`${t.library.importedToast} ${sk.name}`, 'success');
       }
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleImportZip = async () => {
+    if (busyAction) return;
+    setBusyAction('zip');
     try {
       const sk = await SkillsService.ImportSkillZip();
       if (sk) {
         await refresh();
-        notify(`Imported ${sk.name}`, 'success');
+        notify(`${t.library.importedToast} ${sk.name}`, 'success');
       }
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleScanLocal = async () => {
+    if (busyAction) return;
+    setBusyAction('scan');
     try {
       const items = (await SkillsService.ScanLocalSkills()) ?? [];
       setDetectedLocal(items);
@@ -73,6 +86,8 @@ export const LibraryPage: React.FC = () => {
       setAdoptModalOpen(true);
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -84,7 +99,10 @@ export const LibraryPage: React.FC = () => {
       const adopted = (await SkillsService.AdoptLocalSkills(paths)) ?? [];
       await refresh();
       setAdoptModalOpen(false);
-      notify(`Adopted ${adopted.length} skill(s)`, 'success');
+      notify(
+        formatMsg(t.library.adoptedCountToast, { count: adopted.length }),
+        'success'
+      );
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -99,15 +117,15 @@ export const LibraryPage: React.FC = () => {
         subtitle={t.library.subtitle}
         actions={
           <>
-            <button type="button" onClick={() => void handleScanLocal()} className="fluent-btn">
+            <button type="button" disabled={busyAction !== null} onClick={() => void handleScanLocal()} className="fluent-btn">
               <Radar size={14} className="text-[var(--accent)]" />
               {t.library.scanLocal}
             </button>
-            <button type="button" onClick={() => void handleImportFolder()} className="fluent-btn">
+            <button type="button" disabled={busyAction !== null} onClick={() => void handleImportFolder()} className="fluent-btn">
               <FolderPlus size={14} />
               {t.library.importFolder}
             </button>
-            <button type="button" onClick={() => void handleImportZip()} className="fluent-btn">
+            <button type="button" disabled={busyAction !== null} onClick={() => void handleImportZip()} className="fluent-btn">
               <FileArchive size={14} />
               {t.library.importZip}
             </button>
@@ -129,10 +147,10 @@ export const LibraryPage: React.FC = () => {
           onChange={setSourceFilter}
           options={[
             { value: 'all', label: t.library.allSources },
-            { value: 'local', label: 'Local' },
-            { value: 'git', label: 'Git' },
-            { value: 'registry', label: 'Market' },
-            { value: 'adopted', label: 'Adopted' },
+            { value: 'local', label: t.library.srcLocal },
+            { value: 'git', label: t.library.srcGit },
+            { value: 'registry', label: t.library.srcMarket },
+            { value: 'adopted', label: t.library.srcAdopted },
           ]}
         />
         <input
@@ -143,7 +161,7 @@ export const LibraryPage: React.FC = () => {
         />
       </div>
 
-      {filtered.length === 0 ? (
+      {skills.length === 0 ? (
         <EmptyState
           icon={<BookOpen size={24} />}
           title={t.library.emptyTitle}
@@ -154,7 +172,7 @@ export const LibraryPage: React.FC = () => {
                 <BookMarked size={14} className="text-[var(--accent)]" />
                 {t.docs.openGuideBtn}
               </button>
-              <button type="button" onClick={() => void handleScanLocal()} className="fluent-btn">
+              <button type="button" disabled={busyAction !== null} onClick={() => void handleScanLocal()} className="fluent-btn">
                 <Radar size={14} />
                 {t.library.scanLocal}
               </button>
@@ -167,6 +185,24 @@ export const LibraryPage: React.FC = () => {
                 {t.library.newSkill}
               </button>
             </div>
+          }
+        />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={<SearchX size={24} />}
+          title={t.common.noMatchingItems}
+          description={t.library.searchPlaceholder}
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setSourceFilter('all');
+                setSearch('');
+              }}
+              className="fluent-btn"
+            >
+              {t.common.clearFilters}
+            </button>
           }
         />
       ) : (
@@ -194,7 +230,7 @@ export const LibraryPage: React.FC = () => {
                         {t.library.updateAvailable}
                       </Badge>
                     )}
-                    <Badge tone="accent">{sk.sourceType}</Badge>
+                    <Badge tone="accent">{formatSkillSource(sk.sourceType, t)}</Badge>
                   </div>
                 </div>
 
@@ -214,7 +250,7 @@ export const LibraryPage: React.FC = () => {
                   ))}
                 </div>
                 <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                  {(sk.files ?? []).length} files
+                  {(sk.files ?? []).length} {t.common.filesUnit}
                 </span>
               </div>
             </div>
@@ -260,7 +296,7 @@ export const LibraryPage: React.FC = () => {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-[13px]">{item.name}</span>
                         <Badge tone="accent">{item.agentName}</Badge>
-                        {item.alreadyInDb && <Badge tone="warning">Slug exists</Badge>}
+                        {item.alreadyInDb && <Badge tone="warning">{t.common.slugExists}</Badge>}
                       </div>
                       {item.description && (
                         <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 line-clamp-1">
@@ -281,7 +317,7 @@ export const LibraryPage: React.FC = () => {
                 onClick={() => setAdoptModalOpen(false)}
                 className="fluent-btn"
               >
-                Cancel
+                {t.common.cancel}
               </button>
               <button
                 type="button"

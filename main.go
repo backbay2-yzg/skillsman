@@ -36,6 +36,13 @@ func init() {
 	application.RegisterEvent[string]("update:available")
 }
 
+func trayTooltip(isEn bool) string {
+	if isEn {
+		return "SkillsMan — Agent Skills Manager"
+	}
+	return "SkillsMan — Agent Skills 管理器"
+}
+
 func mapWailsTheme(theme model.ThemeMode) application.Theme {
 	switch theme {
 	case model.ThemeDark:
@@ -137,7 +144,7 @@ func main() {
 	systray = app.SystemTray.New()
 	systray.SetIcon(trayLightIcon)
 	systray.SetDarkModeIcon(trayDarkIcon)
-	systray.SetTooltip("SkillsMan — Agent Skills 管理器")
+	systray.SetTooltip(trayTooltip(initialState.Settings.Language == model.LangEnUS))
 
 	var rebuildTrayMenu func()
 	rebuildTrayMenu = func() {
@@ -149,6 +156,7 @@ func main() {
 
 		st := store.StateSnapshot()
 		isEn := st.Settings.Language == model.LangEnUS
+		systray.SetTooltip(trayTooltip(isEn))
 		menu := app.NewMenu()
 
 		lblShow := "打开 / 隐藏 SkillsMan"

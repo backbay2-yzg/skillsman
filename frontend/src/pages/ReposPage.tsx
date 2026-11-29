@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   GitBranch,
   RefreshCw,
@@ -12,6 +12,7 @@ import {
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import type { RegistryItem } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { formatMsg, formatRegistryName } from '../i18n/translations';
 import { Badge, PageHeader, SegmentedControl } from '../components/FluentUI';
 
 export const ReposPage: React.FC = () => {
@@ -34,20 +35,27 @@ export const ReposPage: React.FC = () => {
   const [customName, setCustomName] = useState('');
   const [customURL, setCustomURL] = useState('');
   const [showAddReg, setShowAddReg] = useState(false);
+  const [regBusy, setRegBusy] = useState(false);
+  const searchSeqRef = useRef(0);
 
   const repos = snapshot?.state.repos ?? [];
-  const activeRegId = regId || registries[0]?.id || '';
+  const activeReg = registries.find((reg) => reg.id === regId) ?? registries[0] ?? null;
+  const activeRegId = activeReg?.id || '';
 
   const handleAddRepo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repoURL.trim()) return;
+    if (repoBusyId !== null) return;
+    if (!repoURL.trim()) {
+      notify(t.repos.urlRequired, 'warning');
+      return;
+    }
     setRepoBusyId('adding');
     try {
       const added = await SkillsService.AddRepo(repoURL.trim(), repoBranch.trim(), '');
       setRepoURL('');
       setRepoBranch('');
       await refresh();
-      notify(`Synced ${added.name} (${(added.discoveredSkills ?? []).length} skills)`, 'success');
+      notify(`${t.repos.syncedPrefix} ${added.name} (${(added.discoveredSkills ?? []).length} ${t.common.skillsUnit})`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -56,11 +64,12 @@ export const ReposPage: React.FC = () => {
   };
 
   const handleRefreshRepo = async (id: string) => {
+    if (repoBusyId !== null) return;
     setRepoBusyId(id);
     try {
       const r = await SkillsService.RefreshRepo(id);
       await refresh();
-      notify(`Refreshed ${r.name} (${(r.discoveredSkills ?? []).length} skills)`, 'success');
+      notify(`${t.repos.refreshedPrefix} ${r.name} (${(r.discoveredSkills ?? []).length} ${t.common.skillsUnit})`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -69,12 +78,13 @@ export const ReposPage: React.FC = () => {
   };
 
   const handleCheckAll = async () => {
+    if (repoBusyId !== null) return;
     setRepoBusyId('check-all');
     try {
       const updated = (await SkillsService.CheckAllUpdates()) ?? [];
       await refresh();
       notify(
-        updated.length > 0 ? `Updates: ${updated.join(', ')}` : t.dashboard.upToDate,
+        updated.length > 0 ? `${t.dashboard.hasUpdate}: ${updated.join(', ')}` : t.dashboard.upToDate,
         updated.length > 0 ? 'info' : 'success'
       );
     } catch (err: any) {
@@ -94,12 +104,20 @@ export const ReposPage: React.FC = () => {
   };
 
   const handleInstallRepoSkills = async (repoId: string, subpaths: string[]) => {
-    if (subpaths.length === 0) return;
+    if (subpaths.length === 0 || repoBusyId !== null) return;
     setRepoBusyId(repoId);
     try {
       const installed = (await SkillsService.InstallRepoSkills(repoId, subpaths)) ?? [];
+      setSelectedSubpaths((prev) => {
+        const next = { ...prev };
+        delete next[repoId];
+        return next;
+      });
       await refresh();
-      notify(`Installed ${installed.length} skill(s) into central store`, 'success');
+      notify(
+        formatMsg(t.repos.installedCountToast, { count: installed.length }),
+        'success'
+      );
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -108,37 +126,48 @@ export const ReposPage: React.FC = () => {
   };
 
   const handleDeleteRepo = async (repoId: string) => {
+    if (repoBusyId !== null) return;
+    setRepoBusyId(repoId);
     try {
       await SkillsService.DeleteRepo(repoId);
       await refresh();
-      notify('Removed repository source', 'info');
+      notify(t.repos.deletedRepoToast, 'info');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setRepoBusyId(null);
     }
   };
 
   const handleSearchMarket = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const items = (await SkillsService.SearchRegistry(activeRegId, query)) ?? [];
+      if (seq !== searchSeqRef.current) return;
       setResults(items);
       if (items.length === 0) {
-        notify('No matching skills found', 'info');
+        notify(t.common.noMatchingItems, 'info');
       }
     } catch (err: any) {
-      notify(err?.message || String(err), 'error');
+      if (seq === searchSeqRef.current) {
+        notify(err?.message || String(err), 'error');
+      }
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
   };
 
   const handleInstallMarketItem = async (item: RegistryItem) => {
+    if (installingId !== null) return;
     setInstallingId(item.id || item.slug);
     try {
       const sk = await SkillsService.InstallRegistryItem(item);
       await refresh();
-      notify(`Installed ${sk.name}`, 'success');
+      notify(`${t.repos.installedPrefix} ${sk.name}`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -148,7 +177,12 @@ export const ReposPage: React.FC = () => {
 
   const handleAddCustomRegistry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customName.trim() || !customURL.trim()) return;
+    if (regBusy) return;
+    if (!customName.trim() || !customURL.trim()) {
+      notify(t.repos.customRegRequired, 'warning');
+      return;
+    }
+    setRegBusy(true);
     try {
       const reg = await SkillsService.AddCustomRegistry(customName.trim(), customURL.trim());
       setCustomName('');
@@ -156,9 +190,27 @@ export const ReposPage: React.FC = () => {
       setShowAddReg(false);
       setRegId(reg.id);
       await refresh();
-      notify(`Added registry ${reg.name}`, 'success');
+      notify(formatMsg(t.repos.addedRegistryToast, { name: reg.name }), 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setRegBusy(false);
+    }
+  };
+
+  const handleDeleteRegistry = async (id: string) => {
+    if (regBusy) return;
+    setRegBusy(true);
+    try {
+      await SkillsService.DeleteRegistry(id);
+      setRegId('');
+      setResults([]);
+      await refresh();
+      notify(t.repos.deletedRegistryToast, 'info');
+    } catch (err: any) {
+      notify(err?.message || String(err), 'error');
+    } finally {
+      setRegBusy(false);
     }
   };
 
@@ -273,6 +325,9 @@ export const ReposPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={busy}
+                        title={t.repos.deleteRepo}
+                        aria-label={t.repos.deleteRepo}
                         onClick={() => void handleDeleteRepo(r.id)}
                         className="fluent-btn text-[12px] py-1 px-2 text-[var(--danger)]"
                       >
@@ -283,7 +338,7 @@ export const ReposPage: React.FC = () => {
 
                   {discovered.length === 0 ? (
                     <div className="text-[12.5px] text-[var(--text-secondary)]">
-                      {t.repos.notSyncedYet}
+                      {r.lastCommit ? t.repos.emptyScannedRepo : t.repos.notSyncedYet}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -341,10 +396,22 @@ export const ReposPage: React.FC = () => {
               >
                 {registries.map((reg) => (
                   <option key={reg.id} value={reg.id}>
-                    {reg.name}
+                    {formatRegistryName(reg, t)}
                   </option>
                 ))}
               </select>
+              {activeReg && !activeReg.builtin && (
+                <button
+                  type="button"
+                  disabled={regBusy}
+                  title={t.repos.deleteRegistry}
+                  aria-label={t.repos.deleteRegistry}
+                  onClick={() => void handleDeleteRegistry(activeReg.id)}
+                  className="fluent-btn text-[var(--danger)] px-2.5"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
               <input
                 className="fluent-input flex-1 min-w-[220px]"
                 placeholder={t.repos.searchRegistryPlaceholder}
@@ -386,8 +453,8 @@ export const ReposPage: React.FC = () => {
                   value={customURL}
                   onChange={(e) => setCustomURL(e.target.value)}
                 />
-                <button type="submit" className="fluent-btn fluent-btn-primary">
-                  Add
+                <button type="submit" disabled={regBusy} className="fluent-btn fluent-btn-primary">
+                  {t.common.add}
                 </button>
               </form>
             )}
@@ -409,7 +476,11 @@ export const ReposPage: React.FC = () => {
                           {item.subpath ? ` (${item.subpath})` : ''}
                         </div>
                       </div>
-                      {item.installs > 0 && <Badge tone="accent">{item.installs}</Badge>}
+                      {item.installs > 0 && (
+                        <Badge tone="accent">
+                          {item.installs} {t.repos.installsUnit}
+                        </Badge>
+                      )}
                     </div>
                     {item.description && (
                       <p className="text-[12.5px] text-[var(--text-secondary)] mt-2 line-clamp-2">
@@ -433,7 +504,7 @@ export const ReposPage: React.FC = () => {
                       className="fluent-btn fluent-btn-primary text-[12px] py-1 px-3 shrink-0"
                     >
                       <Download size={13} />
-                      {installing ? '...' : t.repos.installBtn}
+                      {installing ? t.repos.installingBtn : t.repos.installBtn}
                     </button>
                   </div>
                 </div>

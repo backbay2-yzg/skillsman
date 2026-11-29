@@ -58,7 +58,7 @@ func LoadBootstrapCustomRoot() string {
 	return strings.TrimSpace(cfg.CustomStoreRoot)
 }
 
-// SaveBootstrapCustomRoot persists the custom store root pointer so restarts find the moved store.
+// SaveBootstrapCustomRoot atomically persists the custom store root pointer so restarts find the moved store.
 func SaveBootstrapCustomRoot(customRoot string) error {
 	p := bootstrapFilePath()
 	customRoot = strings.TrimSpace(customRoot)
@@ -76,11 +76,50 @@ func SaveBootstrapCustomRoot(customRoot string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0644)
+	return writeFileAtomic(p, data, 0644)
 }
 
-// ResolveRoot determines the active data root using portable markers, custom root, or ~/.skillsman.
+func writeFileAtomic(targetPath string, data []byte, perm os.FileMode) error {
+	tmpPath := targetPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// ResolveRoot determines the active data root using portable markers, custom root, bootstrap, or ~/.skillsman.
 func ResolveRoot(customRoot string) (string, bool) {
+	return resolveRootInternal(customRoot, true)
+}
+
+// ResolveRootTarget determines the target data root for an explicit root switch without consulting bootstrap.json.
+func ResolveRootTarget(customRoot string) (string, bool) {
+	return resolveRootInternal(customRoot, false)
+}
+
+func resolveRootInternal(customRoot string, useBootstrap bool) (string, bool) {
 	exeDir := ExeDir()
 	portableMarker := filepath.Join(exeDir, "portable")
 	portableData := filepath.Join(exeDir, "data")
@@ -94,8 +133,10 @@ func ResolveRoot(customRoot string) (string, bool) {
 	if strings.TrimSpace(customRoot) != "" {
 		return filepath.Clean(customRoot), false
 	}
-	if boot := LoadBootstrapCustomRoot(); boot != "" {
-		return filepath.Clean(boot), false
+	if useBootstrap {
+		if boot := LoadBootstrapCustomRoot(); boot != "" {
+			return filepath.Clean(boot), false
+		}
 	}
 
 	home, _ := os.UserHomeDir()

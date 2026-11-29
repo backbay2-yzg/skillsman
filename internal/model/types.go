@@ -34,6 +34,14 @@ const (
 	LangEnUS Language = "en-US"
 )
 
+// NavPosition configures navigation bar placement.
+type NavPosition string
+
+const (
+	NavLeft NavPosition = "left"
+	NavTop  NavPosition = "top"
+)
+
 // Skill represents a canonical skill package stored inside SkillsMan's central store.
 type Skill struct {
 	ID            string   `json:"id"`
@@ -233,10 +241,11 @@ type HealthIssue struct {
 
 // Settings holds user preferences, storage options, proxy settings, and tray behavior.
 type Settings struct {
-	Theme                ThemeMode `json:"theme"`
-	FollowSystemAccent   bool      `json:"followSystemAccent"`
-	Language             Language  `json:"language"`
-	CustomStoreRoot      string    `json:"customStoreRoot"`
+	Theme                ThemeMode   `json:"theme"`
+	FollowSystemAccent   bool        `json:"followSystemAccent"`
+	Language             Language    `json:"language"`
+	NavPosition          NavPosition `json:"navPosition"`
+	CustomStoreRoot      string      `json:"customStoreRoot"`
 	CloseToTray          bool      `json:"closeToTray"`
 	AutoStart            bool      `json:"autoStart"`
 	AutoCheckUpdates     bool      `json:"autoCheckUpdates"`

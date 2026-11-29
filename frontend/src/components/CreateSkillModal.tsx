@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import { useApp } from '../context/AppContext';
 import { Modal } from './FluentUI';
@@ -12,14 +12,25 @@ export const CreateSkillModal: React.FC<{
   const [desc, setDesc] = useState('');
   const [author, setAuthor] = useState('');
   const [tagsStr, setTagsStr] = useState('');
-  const [body, setBody] = useState(
-    '## When to use\n\nDescribe the trigger conditions for this skill.\n\n## Instructions\n\n1. Step one\n2. Step two\n'
-  );
+  const [body, setBody] = useState(t.library.defaultBody);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setName('');
+      setDesc('');
+      setAuthor('');
+      setTagsStr('');
+      setBody(t.library.defaultBody);
+    }
+  }, [open, t.library.defaultBody]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      notify(t.common.invalidRequired, 'warning');
+      return;
+    }
     setSubmitting(true);
     try {
       const tags = tagsStr
@@ -36,11 +47,8 @@ export const CreateSkillModal: React.FC<{
       );
       await refresh();
       onClose();
-      setName('');
-      setDesc('');
-      setTagsStr('');
       openSkillDrawer(created.id);
-      notify(`Created skill ${created.name}`, 'success');
+      notify(`${t.library.createdToast} ${created.name}`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -59,7 +67,7 @@ export const CreateSkillModal: React.FC<{
             <input
               required
               className="fluent-input w-full"
-              placeholder="e.g. Go Clean Reviewer"
+              placeholder={t.library.namePlaceholder}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -70,7 +78,7 @@ export const CreateSkillModal: React.FC<{
             </label>
             <input
               className="fluent-input w-full"
-              placeholder="go, review, testing"
+              placeholder={t.library.tagsPlaceholder}
               value={tagsStr}
               onChange={(e) => setTagsStr(e.target.value)}
             />
@@ -84,7 +92,7 @@ export const CreateSkillModal: React.FC<{
             </label>
             <input
               className="fluent-input w-full"
-              placeholder="Short summary for frontmatter"
+              placeholder={t.library.descPlaceholder}
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
             />
@@ -116,7 +124,7 @@ export const CreateSkillModal: React.FC<{
 
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="fluent-btn">
-            Cancel
+            {t.common.cancel}
           </button>
           <button type="submit" disabled={submitting} className="fluent-btn fluent-btn-primary">
             {t.library.newSkill}

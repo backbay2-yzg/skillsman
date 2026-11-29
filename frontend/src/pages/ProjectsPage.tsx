@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FolderPlus,
   Radar,
@@ -10,6 +10,7 @@ import {
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import type { Project, ProjectAgentOverride } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { formatMsg } from '../i18n/translations';
 import {
   Badge,
   EmptyState,
@@ -32,14 +33,23 @@ export const ProjectsPage: React.FC = () => {
   const [scanCandidates, setScanCandidates] = useState<string[]>([]);
   const [selectedScanPaths, setSelectedScanPaths] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [optimisticById, setOptimisticById] = useState<Record<string, Project>>({});
+  const optimisticByIdRef = useRef<Record<string, Project>>({});
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const saveTokenRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
-    if (!selectedId && projects.length > 0) {
+    if (projects.length === 0) {
+      if (selectedId) setSelectedId('');
+      return;
+    }
+    if (!selectedId || !projects.some((p) => p.id === selectedId)) {
       setSelectedId(projects[0].id);
     }
   }, [projects, selectedId]);
 
-  const project = projects.find((p) => p.id === selectedId) ?? projects[0] ?? null;
+  const rawProject = projects.find((p) => p.id === selectedId) ?? projects[0] ?? null;
+  const project = rawProject ? (optimisticById[rawProject.id] ?? rawProject) : null;
 
   useEffect(() => {
     if (project && (!overrideAgentId || !(project.enabledAgentIds ?? []).includes(overrideAgentId))) {
@@ -48,39 +58,15 @@ export const ProjectsPage: React.FC = () => {
   }, [project, overrideAgentId]);
 
   const handleAddProject = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       const folder = await SkillsService.PickProjectFolder();
       if (!folder) return;
       const added = await SkillsService.AddProject(folder);
       await refresh();
       setSelectedId(added.id);
-      notify(`Added project ${added.name}`, 'success');
-    } catch (err: any) {
-      notify(err?.message || String(err), 'error');
-    }
-  };
-
-  const handleScanWorkspace = async () => {
-    try {
-      const candidates = (await SkillsService.ScanWorkspaceForProjects()) ?? [];
-      setScanCandidates(candidates);
-      setSelectedScanPaths(new Set(candidates));
-      setScanOpen(true);
-    } catch (err: any) {
-      notify(err?.message || String(err), 'error');
-    }
-  };
-
-  const handleBatchAdd = async () => {
-    const list = Array.from(selectedScanPaths);
-    if (list.length === 0) return;
-    setBusy(true);
-    try {
-      const added = (await SkillsService.AddProjectsBatch(list)) ?? [];
-      await refresh();
-      if (added.length > 0) setSelectedId(added[0].id);
-      setScanOpen(false);
-      notify(`Added ${added.length} project(s)`, 'success');
+      notify(`${t.projects.addedToast} ${added.name}`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -88,25 +74,117 @@ export const ProjectsPage: React.FC = () => {
     }
   };
 
-  const saveProject = async (next: Project) => {
+  const handleScanWorkspace = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      await SkillsService.UpdateProject(next);
-      await refresh();
+      const candidates = (await SkillsService.ScanWorkspaceForProjects()) ?? [];
+      setScanCandidates(candidates);
+      setSelectedScanPaths(new Set(candidates));
+      setScanOpen(true);
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
+  const handleBatchAdd = async () => {
+    const list = Array.from(selectedScanPaths);
+    if (list.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const added = (await SkillsService.AddProjectsBatch(list)) ?? [];
+      await refresh();
+      if (added.length > 0) setSelectedId(added[0].id);
+      setScanOpen(false);
+      notify(`${t.projects.batchAddedPrefix} ${added.length} ${t.projects.batchAddedUnit}`, 'success');
+    } catch (err: any) {
+      notify(err?.message || String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mutateProject = (projId: string, mutator: (cur: Project) => Project) => {
+    const base = optimisticByIdRef.current[projId] ?? projects.find((p) => p.id === projId);
+    if (!base) return;
+    const next = mutator(base);
+    optimisticByIdRef.current = { ...optimisticByIdRef.current, [projId]: next };
+    setOptimisticById(optimisticByIdRef.current);
+
+    const token = (saveTokenRef.current[projId] ?? 0) + 1;
+    saveTokenRef.current[projId] = token;
+
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      try {
+        const res = await SkillsService.UpdateProject(next);
+        if (res?.errors && res.errors.length > 0) {
+          notify(
+            formatMsg(t.projects.syncFailedToast, {
+              name: next.name,
+              count: res.errors.length,
+              first: res.errors[0],
+            }),
+            'error'
+          );
+        } else if (res?.conflicts && res.conflicts.length > 0) {
+          notify(
+            formatMsg(t.projects.syncConflictsToast, {
+              name: next.name,
+              count: res.conflicts.length,
+            }),
+            'warning'
+          );
+        }
+        await refresh();
+      } catch (err: any) {
+        notify(err?.message || String(err), 'error');
+      } finally {
+        if (saveTokenRef.current[projId] === token) {
+          const rest = { ...optimisticByIdRef.current };
+          delete rest[projId];
+          optimisticByIdRef.current = rest;
+          setOptimisticById(rest);
+        }
+      }
+    });
+  };
+
   const handleSyncProject = async () => {
-    if (!project) return;
+    if (!project || busy) return;
     setBusy(true);
     try {
       const res = await SkillsService.SyncProject(project.id);
       await refresh();
-      notify(
-        `Synced ${project.name}: +${res.created} / ~${res.updated} / -${res.removed}`,
-        'success'
-      );
+      if (res.errors && res.errors.length > 0) {
+        notify(
+          formatMsg(t.projects.syncFailedToast, {
+            name: project.name,
+            count: res.errors.length,
+            first: res.errors[0],
+          }),
+          'error'
+        );
+      } else if (res.conflicts && res.conflicts.length > 0) {
+        notify(
+          formatMsg(t.projects.syncConflictsToast, {
+            name: project.name,
+            count: res.conflicts.length,
+          }),
+          'warning'
+        );
+      } else {
+        notify(
+          formatMsg(t.projects.syncSuccessToast, {
+            name: project.name,
+            created: res.created,
+            updated: res.updated,
+            removed: res.removed,
+          }),
+          'success'
+        );
+      }
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -115,14 +193,18 @@ export const ProjectsPage: React.FC = () => {
   };
 
   const handleDeleteProject = async () => {
-    if (!project) return;
+    if (!project || busy) return;
+    setBusy(true);
     try {
+      const removedName = project.name;
       await SkillsService.DeleteProject(project.id);
       setSelectedId('');
       await refresh();
-      notify(`Removed ${project.name}`, 'info');
+      notify(`${t.projects.removedToast} ${removedName}`, 'info');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -141,15 +223,24 @@ export const ProjectsPage: React.FC = () => {
 
   const updateOverride = (mut: (ov: ProjectAgentOverride) => ProjectAgentOverride) => {
     if (!project || !overrideAgentId) return;
-    const nextOverrides = { ...(project.agentOverrides ?? {}) };
-    nextOverrides[overrideAgentId] = mut({
-      deployMode: activeOverride.deployMode ?? '',
-      extraSkillIds: [...(activeOverride.extraSkillIds ?? [])],
-      mutedSkillIds: [...(activeOverride.mutedSkillIds ?? [])],
-      extraWorkflowIds: [...(activeOverride.extraWorkflowIds ?? [])],
-      mutedWorkflowIds: [...(activeOverride.mutedWorkflowIds ?? [])],
+    mutateProject(project.id, (cur) => {
+      const curOv: ProjectAgentOverride = (cur.agentOverrides ?? {})[overrideAgentId] ?? {
+        deployMode: '',
+        extraSkillIds: [],
+        mutedSkillIds: [],
+        extraWorkflowIds: [],
+        mutedWorkflowIds: [],
+      };
+      const nextOverrides = { ...(cur.agentOverrides ?? {}) };
+      nextOverrides[overrideAgentId] = mut({
+        deployMode: curOv.deployMode ?? '',
+        extraSkillIds: [...(curOv.extraSkillIds ?? [])],
+        mutedSkillIds: [...(curOv.mutedSkillIds ?? [])],
+        extraWorkflowIds: [...(curOv.extraWorkflowIds ?? [])],
+        mutedWorkflowIds: [...(curOv.mutedWorkflowIds ?? [])],
+      });
+      return { ...cur, agentOverrides: nextOverrides };
     });
-    void saveProject({ ...project, agentOverrides: nextOverrides });
   };
 
   return (
@@ -159,12 +250,13 @@ export const ProjectsPage: React.FC = () => {
         subtitle={t.projects.subtitle}
         actions={
           <>
-            <button type="button" onClick={() => void handleScanWorkspace()} className="fluent-btn">
+            <button type="button" disabled={busy} onClick={() => void handleScanWorkspace()} className="fluent-btn">
               <Radar size={14} className="text-[var(--accent)]" />
               {t.projects.scanWorkspace}
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => void handleAddProject()}
               className="fluent-btn fluent-btn-primary"
             >
@@ -182,11 +274,12 @@ export const ProjectsPage: React.FC = () => {
           description={t.projects.noProjects}
           action={
             <div className="flex gap-2">
-              <button type="button" onClick={() => void handleScanWorkspace()} className="fluent-btn">
+              <button type="button" disabled={busy} onClick={() => void handleScanWorkspace()} className="fluent-btn">
                 {t.projects.scanWorkspace}
               </button>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => void handleAddProject()}
                 className="fluent-btn fluent-btn-primary"
               >
@@ -212,13 +305,13 @@ export const ProjectsPage: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-[13.5px] truncate">{p.name}</span>
-                    <Badge tone="accent">{(p.enabledAgentIds ?? []).length} Agents</Badge>
+                    <Badge tone="accent">{(p.enabledAgentIds ?? []).length} {t.common.agentsUnit}</Badge>
                   </div>
                   <div className="text-[11.5px] font-mono text-[var(--text-muted)] mt-1 truncate">
                     {p.path}
                   </div>
                   <div className="text-[11px] text-[var(--text-secondary)] mt-1">
-                    {(p.workflowIds ?? []).length} workflows · {(p.directSkillIds ?? []).length} direct skills
+                    {(p.workflowIds ?? []).length} {t.common.workflowsUnit} · {(p.directSkillIds ?? []).length} {t.common.directSkillsUnit}
                   </div>
                 </button>
               );
@@ -238,9 +331,11 @@ export const ProjectsPage: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => void handleDeleteProject()}
                     className="fluent-btn text-[var(--danger)]"
                     title={t.projects.removeProject}
+                    aria-label={t.projects.removeProject}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -267,10 +362,10 @@ export const ProjectsPage: React.FC = () => {
                         key={a.id}
                         type="button"
                         onClick={() =>
-                          void saveProject({
-                            ...project,
-                            enabledAgentIds: toggleArr(project.enabledAgentIds, a.id),
-                          })
+                          mutateProject(project.id, (cur) => ({
+                            ...cur,
+                            enabledAgentIds: toggleArr(cur.enabledAgentIds, a.id),
+                          }))
                         }
                         className="px-2.5 py-1 rounded-md text-[12px] border inline-flex items-center gap-1.5 cursor-pointer"
                         style={
@@ -306,10 +401,10 @@ export const ProjectsPage: React.FC = () => {
                         key={wf.id}
                         type="button"
                         onClick={() =>
-                          void saveProject({
-                            ...project,
-                            workflowIds: toggleArr(project.workflowIds, wf.id),
-                          })
+                          mutateProject(project.id, (cur) => ({
+                            ...cur,
+                            workflowIds: toggleArr(cur.workflowIds, wf.id),
+                          }))
                         }
                         className="px-2.5 py-1 rounded-md text-[12px] border inline-flex items-center gap-1.5 cursor-pointer"
                         style={
@@ -341,7 +436,7 @@ export const ProjectsPage: React.FC = () => {
               <div className="fluent-card p-4 space-y-2.5">
                 <div className="text-[13px] font-semibold">{t.projects.directSkills}</div>
                 {skills.length === 0 ? (
-                  <div className="text-[12px] text-[var(--text-secondary)]">No skills in store.</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">{t.projects.noSkillsInStore}</div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {skills.map((sk) => {
@@ -351,10 +446,10 @@ export const ProjectsPage: React.FC = () => {
                           key={sk.id}
                           type="button"
                           onClick={() =>
-                            void saveProject({
-                              ...project,
-                              directSkillIds: toggleArr(project.directSkillIds, sk.id),
-                            })
+                            mutateProject(project.id, (cur) => ({
+                              ...cur,
+                              directSkillIds: toggleArr(cur.directSkillIds, sk.id),
+                            }))
                           }
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -393,7 +488,7 @@ export const ProjectsPage: React.FC = () => {
                       className="fluent-input text-[12.5px]"
                       value={project.deployModeOverride || ''}
                       onChange={(e) =>
-                        void saveProject({ ...project, deployModeOverride: e.target.value })
+                        mutateProject(project.id, (cur) => ({ ...cur, deployModeOverride: e.target.value }))
                       }
                     >
                       <option value="">{t.projects.followAgent}</option>
@@ -409,7 +504,7 @@ export const ProjectsPage: React.FC = () => {
                     <ToggleSwitch
                       checked={project.manageGitignore}
                       onChange={(next) =>
-                        void saveProject({ ...project, manageGitignore: next })
+                        mutateProject(project.id, (cur) => ({ ...cur, manageGitignore: next }))
                       }
                     />
                   }
@@ -420,7 +515,7 @@ export const ProjectsPage: React.FC = () => {
                     <ToggleSwitch
                       checked={project.workflowGuideEnabled}
                       onChange={(next) =>
-                        void saveProject({ ...project, workflowGuideEnabled: next })
+                        mutateProject(project.id, (cur) => ({ ...cur, workflowGuideEnabled: next }))
                       }
                     />
                   }
@@ -458,15 +553,15 @@ export const ProjectsPage: React.FC = () => {
                       }
                     >
                       <option value="">{t.projects.followAgent}</option>
-                      <option value="junction">Junction</option>
-                      <option value="copy">Copy</option>
+                      <option value="junction">{t.projects.shortJunction}</option>
+                      <option value="copy">{t.projects.shortCopy}</option>
                     </select>
                   </div>
 
                   {skills.length > 0 && (
                     <div>
                       <div className="text-[12px] text-[var(--text-secondary)] mb-1.5">
-                        Extra Skills for this Agent
+                        {t.projects.extraSkillsLabel}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {skills.map((sk) => {
@@ -476,10 +571,17 @@ export const ProjectsPage: React.FC = () => {
                               key={sk.id}
                               type="button"
                               onClick={() =>
-                                updateOverride((ov) => ({
-                                  ...ov,
-                                  extraSkillIds: toggleArr(ov.extraSkillIds, sk.id),
-                                }))
+                                updateOverride((ov) => {
+                                  const nextExtra = toggleArr(ov.extraSkillIds, sk.id);
+                                  const added = nextExtra.includes(sk.id);
+                                  return {
+                                    ...ov,
+                                    extraSkillIds: nextExtra,
+                                    mutedSkillIds: added
+                                      ? (ov.mutedSkillIds ?? []).filter((id) => id !== sk.id)
+                                      : ov.mutedSkillIds,
+                                  };
+                                })
                               }
                               className="px-2 py-0.5 rounded text-[11.5px] border cursor-pointer"
                               style={
@@ -518,7 +620,7 @@ export const ProjectsPage: React.FC = () => {
       >
         {scanCandidates.length === 0 ? (
           <div className="py-6 text-center text-[13px] text-[var(--text-secondary)]">
-            No new project directories found in selected workspace.
+            {t.projects.noScanCandidates}
           </div>
         ) : (
           <div className="space-y-3">
@@ -545,7 +647,7 @@ export const ProjectsPage: React.FC = () => {
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setScanOpen(false)} className="fluent-btn">
-                Cancel
+                {t.common.cancel}
               </button>
               <button
                 type="button"

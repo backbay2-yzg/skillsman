@@ -114,3 +114,76 @@ func TestResolvePrecedenceAndOverrides(t *testing.T) {
 		t.Fatalf("unexpected matrix dimensions: agents=%d rows=%d", len(matrix.Agents), len(matrix.Rows))
 	}
 }
+
+func TestBuildMatrixEmptyProjectAgentsAndAgentWorkflowSemantics(t *testing.T) {
+	state := model.AppState{
+		Skills: []model.Skill{
+			{ID: "s1", Slug: "wf-only", Name: "WF Only", StorePath: `C:\store\wf-only`},
+		},
+		Workflows: []model.Workflow{
+			{
+				ID:   "wf1",
+				Name: "AgentFlow",
+				Slug: "agentflow",
+				Stages: []model.WorkflowStage{
+					{ID: "st1", Name: "Run", Order: 1, SkillIDs: []string{"s1"}},
+				},
+			},
+		},
+		Agents: []model.AgentProfile{
+			{
+				ID:                  "claude",
+				Name:                "Claude",
+				Enabled:             true,
+				UserSkillsDir:       `C:\users\demo\.claude\skills`,
+				ProjectSkillsRelDir: ".claude/skills",
+				DefaultDeployMode:   model.DeployJunction,
+				UserWorkflowIDs:     []string{"wf1"},
+			},
+		},
+		Projects: []model.Project{
+			{
+				ID:              "p-empty",
+				Name:            "NoAgents",
+				Path:            `C:\work\noagents`,
+				EnabledAgentIDs: []string{},
+			},
+			{
+				ID:              "p-ov",
+				Name:            "WithOverride",
+				Path:            `C:\work\withov`,
+				EnabledAgentIDs: []string{"claude"},
+				AgentOverrides: map[string]model.ProjectAgentOverride{
+					"claude": {ExtraWorkflowIDs: []string{"wf1"}},
+				},
+			},
+		},
+	}
+
+	emptyProjMatrix := BuildMatrix(state, model.ScopeProject, "p-empty")
+	if len(emptyProjMatrix.Agents) != 0 {
+		t.Fatalf("expected 0 matrix agents when project has empty EnabledAgentIDs, got %d", len(emptyProjMatrix.Agents))
+	}
+
+	userMatrix := BuildMatrix(state, model.ScopeUser, "")
+	var userSkillCell model.MatrixCell
+	for _, r := range userMatrix.Rows {
+		if r.ID == "s1" {
+			userSkillCell = r.Cells[0]
+		}
+	}
+	if !userSkillCell.Active || userSkillCell.Inherited || userSkillCell.Direct || len(userSkillCell.Sources) == 0 || userSkillCell.Sources[0] != "user-workflow:AgentFlow" {
+		t.Fatalf("unexpected user-workflow cell semantics: %+v", userSkillCell)
+	}
+
+	projMatrix := BuildMatrix(state, model.ScopeProject, "p-ov")
+	var projSkillCell model.MatrixCell
+	for _, r := range projMatrix.Rows {
+		if r.ID == "s1" {
+			projSkillCell = r.Cells[0]
+		}
+	}
+	if !projSkillCell.Active || projSkillCell.Inherited || projSkillCell.Direct || len(projSkillCell.Sources) == 0 || projSkillCell.Sources[0] != "agent-workflow:AgentFlow" {
+		t.Fatalf("unexpected agent-workflow cell semantics: %+v", projSkillCell)
+	}
+}

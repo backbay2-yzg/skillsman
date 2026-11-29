@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, Plus, Radar, Save, Trash2, X } from 'lucide-react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import {
@@ -6,6 +6,7 @@ import {
   type AgentProfile,
 } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { formatDeployMode, formatMsg } from '../i18n/translations';
 import {
   Badge,
   Modal,
@@ -18,38 +19,58 @@ export const AgentsPage: React.FC = () => {
   const { snapshot, refresh, notify, t } = useApp();
   const agents = snapshot?.state.agents ?? [];
   const skills = snapshot?.state.skills ?? [];
+  const workflows = snapshot?.state.workflows ?? [];
 
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newUserDir, setNewUserDir] = useState('');
   const [newProjRelDir, setNewProjRelDir] = useState('');
   const [newMode, setNewMode] = useState<DeployMode>(DeployMode.DeployJunction);
+  const [addingCustom, setAddingCustom] = useState(false);
+  const [redetecting, setRedetecting] = useState(false);
 
   const skillNameMap = new Map(skills.map((s) => [s.id, s.name]));
+  const workflowNameMap = new Map(workflows.map((w) => [w.id, w.name]));
+
+  const resetCustomForm = () => {
+    setNewName('');
+    setNewUserDir('');
+    setNewProjRelDir('');
+    setNewMode(DeployMode.DeployJunction);
+  };
 
   const handleSaveAgent = async (agent: AgentProfile) => {
     try {
       await SkillsService.SaveAgent(agent);
       await refresh();
-      notify(`Saved ${agent.name}`, 'success');
+      notify(formatMsg(t.agents.savedToast, { name: agent.name }), 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     }
   };
 
   const handleRedetect = async () => {
+    if (redetecting) return;
+    setRedetecting(true);
     try {
       await SkillsService.RedetectAgents();
       await refresh();
-      notify('Agent detection refreshed', 'success');
+      notify(t.agents.redetectedToast, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setRedetecting(false);
     }
   };
 
   const handleAddCustom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (addingCustom) return;
+    if (!newName.trim()) {
+      notify(t.agents.nameRequired, 'warning');
+      return;
+    }
+    setAddingCustom(true);
     try {
       await SkillsService.SaveAgent({
         id: '',
@@ -68,13 +89,13 @@ export const AgentsPage: React.FC = () => {
         workflowGuideEnabled: true,
       });
       setAddOpen(false);
-      setNewName('');
-      setNewUserDir('');
-      setNewProjRelDir('');
+      resetCustomForm();
       await refresh();
-      notify('Added custom agent', 'success');
+      notify(t.agents.addedCustomToast, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setAddingCustom(false);
     }
   };
 
@@ -82,7 +103,7 @@ export const AgentsPage: React.FC = () => {
     try {
       await SkillsService.DeleteAgent(id);
       await refresh();
-      notify('Deleted custom agent', 'info');
+      notify(t.agents.deletedCustomToast, 'info');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     }
@@ -95,13 +116,21 @@ export const AgentsPage: React.FC = () => {
         subtitle={t.agents.subtitle}
         actions={
           <>
-            <button type="button" onClick={() => void handleRedetect()} className="fluent-btn">
+            <button
+              type="button"
+              disabled={redetecting}
+              onClick={() => void handleRedetect()}
+              className="fluent-btn"
+            >
               <Radar size={14} className="text-[var(--accent)]" />
               {t.agents.redetect}
             </button>
             <button
               type="button"
-              onClick={() => setAddOpen(true)}
+              onClick={() => {
+                resetCustomForm();
+                setAddOpen(true);
+              }}
               className="fluent-btn fluent-btn-primary"
             >
               <Plus size={14} />
@@ -117,22 +146,32 @@ export const AgentsPage: React.FC = () => {
             key={agent.id}
             agent={agent}
             skillNameMap={skillNameMap}
+            workflowNameMap={workflowNameMap}
             onSave={handleSaveAgent}
             onDelete={handleDeleteCustom}
           />
         ))}
       </div>
 
-      <Modal open={addOpen} title={t.agents.addCustom} onClose={() => setAddOpen(false)}>
+      <Modal
+        open={addOpen}
+        title={t.agents.addCustom}
+        onClose={() => {
+          if (!addingCustom) {
+            setAddOpen(false);
+            resetCustomForm();
+          }
+        }}
+      >
         <form onSubmit={(e) => void handleAddCustom(e)} className="space-y-3">
           <div>
             <label className="text-[12px] text-[var(--text-secondary)] block mb-1">
-              Agent Name *
+              {t.agents.agentNameLabel}
             </label>
             <input
               required
               className="fluent-input w-full"
-              placeholder="e.g. Roo Code"
+              placeholder={t.agents.namePlaceholder}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
@@ -143,7 +182,7 @@ export const AgentsPage: React.FC = () => {
             </label>
             <input
               className="fluent-input w-full font-mono text-[12px]"
-              placeholder="e.g. ~/.roo/skills"
+              placeholder={t.agents.userDirPlaceholder}
               value={newUserDir}
               onChange={(e) => setNewUserDir(e.target.value)}
             />
@@ -154,7 +193,7 @@ export const AgentsPage: React.FC = () => {
             </label>
             <input
               className="fluent-input w-full font-mono text-[12px]"
-              placeholder="e.g. .roo/skills"
+              placeholder={t.agents.projectRelDirPlaceholder}
               value={newProjRelDir}
               onChange={(e) => setNewProjRelDir(e.target.value)}
             />
@@ -168,15 +207,23 @@ export const AgentsPage: React.FC = () => {
               value={newMode}
               onChange={(e) => setNewMode(e.target.value as DeployMode)}
             >
-              <option value={DeployMode.DeployJunction}>Junction</option>
-              <option value={DeployMode.DeployCopy}>Copy</option>
+              <option value={DeployMode.DeployJunction}>{t.deployModes.junctionDesc}</option>
+              <option value={DeployMode.DeployCopy}>{t.deployModes.copyDesc}</option>
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setAddOpen(false)} className="fluent-btn">
-              Cancel
+            <button
+              type="button"
+              disabled={addingCustom}
+              onClick={() => {
+                setAddOpen(false);
+                resetCustomForm();
+              }}
+              className="fluent-btn"
+            >
+              {t.common.cancel}
             </button>
-            <button type="submit" className="fluent-btn fluent-btn-primary">
+            <button type="submit" disabled={addingCustom} className="fluent-btn fluent-btn-primary">
               {t.agents.addCustom}
             </button>
           </div>
@@ -189,19 +236,72 @@ export const AgentsPage: React.FC = () => {
 const AgentCard: React.FC<{
   agent: AgentProfile;
   skillNameMap: Map<string, string>;
+  workflowNameMap: Map<string, string>;
   onSave: (a: AgentProfile) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
-}> = ({ agent, skillNameMap, onSave, onDelete }) => {
-  const { t, refresh } = useApp();
+}> = ({ agent, skillNameMap, workflowNameMap, onSave, onDelete }) => {
+  const { t, refresh, notify } = useApp();
   const [userDir, setUserDir] = useState(agent.userSkillsDir);
   const [projDir, setProjDir] = useState(agent.projectSkillsRelDir);
   const [mode, setMode] = useState<DeployMode>(agent.defaultDeployMode);
   const [guide, setGuide] = useState(agent.workflowGuideEnabled);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setUserDir(agent.userSkillsDir);
+    setProjDir(agent.projectSkillsRelDir);
+    setMode(agent.defaultDeployMode);
+    setGuide(agent.workflowGuideEnabled);
+  }, [agent.userSkillsDir, agent.projectSkillsRelDir, agent.defaultDeployMode, agent.workflowGuideEnabled]);
+
+  const runSave = async (next: AgentProfile) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onSave(next);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDelete = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onDelete(agent.id);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleUnmuteSkill = async (skillId: string) => {
-    await SkillsService.ToggleAgentGlobalMute(agent.id, skillId, false);
-    await refresh();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await SkillsService.ToggleAgentGlobalMute(agent.id, skillId, false);
+      await refresh();
+    } catch (err: any) {
+      notify(err?.message || String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const handleUnmuteWorkflow = async (wfId: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await SkillsService.ToggleAgentGlobalWorkflowMute(agent.id, wfId, false);
+      await refresh();
+    } catch (err: any) {
+      notify(err?.message || String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mutedSkills = agent.globalMutedSkillIds ?? [];
+  const mutedWfs = agent.globalMutedWorkflowIds ?? [];
 
   return (
     <SettingsExpander
@@ -212,13 +312,14 @@ const AgentCard: React.FC<{
         <>
           {agent.detected && <Badge tone="success">{t.agents.detectedBadge}</Badge>}
           {!agent.builtin && <Badge tone="accent">{t.agents.customBadge}</Badge>}
-          <Badge tone="neutral">{agent.defaultDeployMode}</Badge>
+          <Badge tone="neutral">{formatDeployMode(agent.defaultDeployMode, t)}</Badge>
         </>
       }
       right={
         <ToggleSwitch
           checked={agent.enabled}
-          onChange={(next) => void onSave({ ...agent, enabled: next })}
+          disabled={busy}
+          onChange={(next) => void runSave({ ...agent, enabled: next })}
           label={agent.name}
         />
       }
@@ -257,8 +358,8 @@ const AgentCard: React.FC<{
               value={mode}
               onChange={(e) => setMode(e.target.value as DeployMode)}
             >
-              <option value={DeployMode.DeployJunction}>Junction</option>
-              <option value={DeployMode.DeployCopy}>Copy</option>
+              <option value={DeployMode.DeployJunction}>{t.deployModes.junctionDesc}</option>
+              <option value={DeployMode.DeployCopy}>{t.deployModes.copyDesc}</option>
             </select>
           </div>
           <div className="flex items-center gap-2">
@@ -273,7 +374,8 @@ const AgentCard: React.FC<{
           {!agent.builtin && (
             <button
               type="button"
-              onClick={() => void onDelete(agent.id)}
+              disabled={busy}
+              onClick={() => void runDelete()}
               className="fluent-btn text-[12px] py-1 text-[var(--danger)]"
             >
               <Trash2 size={13} />
@@ -281,8 +383,9 @@ const AgentCard: React.FC<{
           )}
           <button
             type="button"
+            disabled={busy}
             onClick={() =>
-              void onSave({
+              void runSave({
                 ...agent,
                 userSkillsDir: userDir,
                 projectSkillsRelDir: projDir,
@@ -293,7 +396,7 @@ const AgentCard: React.FC<{
             className="fluent-btn fluent-btn-primary text-[12px] py-1 px-3"
           >
             <Save size={13} />
-            Save
+            {t.common.save}
           </button>
         </div>
       </div>
@@ -302,20 +405,37 @@ const AgentCard: React.FC<{
         <div className="text-[11.5px] text-[var(--text-secondary)] mb-1.5">
           {t.agents.mutedGlobal}:
         </div>
-        {(agent.globalMutedSkillIds ?? []).length === 0 ? (
+        {mutedSkills.length === 0 && mutedWfs.length === 0 ? (
           <span className="text-[11.5px] text-[var(--text-muted)]">{t.agents.noMuted}</span>
         ) : (
           <div className="flex flex-wrap gap-1.5">
-            {(agent.globalMutedSkillIds ?? []).map((sid) => (
+            {mutedSkills.map((sid) => (
               <span
-                key={sid}
+                key={'sk-' + sid}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11.5px] bg-[var(--warning-soft)] text-[var(--warning)]"
               >
                 {skillNameMap.get(sid) || sid}
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => void handleUnmuteSkill(sid)}
-                  className="cursor-pointer hover:opacity-75"
+                  className="cursor-pointer hover:opacity-75 disabled:opacity-50"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {mutedWfs.map((wid) => (
+              <span
+                key={'wf-' + wid}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11.5px] bg-[var(--warning-soft)] text-[var(--warning)]"
+              >
+                [{t.agents.workflowPrefix}] {workflowNameMap.get(wid) || wid}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleUnmuteWorkflow(wid)}
+                  className="cursor-pointer hover:opacity-75 disabled:opacity-50"
                 >
                   <X size={11} />
                 </button>

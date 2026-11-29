@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Palette,
   Languages,
@@ -11,14 +11,17 @@ import {
   Terminal,
   Save,
   Info,
+  PanelTop,
 } from 'lucide-react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import {
   Language,
+  NavPosition,
   ThemeMode,
   type Settings,
 } from '../../bindings/skillsman/internal/model/models';
 import { useApp } from '../context/AppContext';
+import { getTranslations } from '../i18n/translations';
 import {
   Badge,
   PageHeader,
@@ -27,26 +30,86 @@ import {
   ToggleSwitch,
 } from '../components/FluentUI';
 
+interface TextDraft {
+  customStoreRoot: string;
+  httpProxy: string;
+  githubMirror: string;
+  githubToken: string;
+  defaultEditor: string;
+  checkIntervalMinutes: number;
+}
+
+type TextDraftKey = keyof TextDraft;
+
 export const SettingsPage: React.FC = () => {
   const { snapshot, refresh, notify, t } = useApp();
-  const [form, setForm] = useState<Settings | null>(null);
+  const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
+  const [intervalInput, setIntervalInput] = useState('60');
   const [saving, setSaving] = useState(false);
+  const dirtyFieldsRef = useRef<Set<TextDraftKey>>(new Set());
+
+  const clampInterval = (raw: string): number => {
+    const parsed = parseInt(raw.trim(), 10);
+    if (Number.isNaN(parsed)) return 60;
+    return Math.max(15, Math.min(1440, parsed));
+  };
 
   useEffect(() => {
-    if (snapshot?.state.settings) {
-      setForm({ ...snapshot.state.settings });
+    const s = snapshot?.state.settings;
+    if (!s) return;
+    const dirty = dirtyFieldsRef.current;
+    setTextDraft((prev) => {
+      const base: TextDraft = {
+        customStoreRoot: s.customStoreRoot ?? '',
+        httpProxy: s.httpProxy ?? '',
+        githubMirror: s.githubMirror ?? '',
+        githubToken: s.githubToken ?? '',
+        defaultEditor: s.defaultEditor ?? '',
+        checkIntervalMinutes: s.checkIntervalMinutes || 60,
+      };
+      if (!prev) return base;
+      return {
+        customStoreRoot: dirty.has('customStoreRoot') ? prev.customStoreRoot : base.customStoreRoot,
+        httpProxy: dirty.has('httpProxy') ? prev.httpProxy : base.httpProxy,
+        githubMirror: dirty.has('githubMirror') ? prev.githubMirror : base.githubMirror,
+        githubToken: dirty.has('githubToken') ? prev.githubToken : base.githubToken,
+        defaultEditor: dirty.has('defaultEditor') ? prev.defaultEditor : base.defaultEditor,
+        checkIntervalMinutes: dirty.has('checkIntervalMinutes')
+          ? prev.checkIntervalMinutes
+          : base.checkIntervalMinutes,
+      };
+    });
+    if (!dirty.has('checkIntervalMinutes')) {
+      setIntervalInput(String(s.checkIntervalMinutes || 60));
     }
   }, [snapshot?.state.settings]);
 
-  if (!form || !snapshot) return null;
+  if (!textDraft || !snapshot) return null;
 
-  const save = async (next: Settings) => {
-    setForm(next);
+  const currentSettings = snapshot.state.settings;
+
+  const updateTextField = <K extends TextDraftKey>(key: K, value: TextDraft[K]) => {
+    dirtyFieldsRef.current.add(key);
+    setTextDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const persistSettings = async (next: Settings, clearKeys: TextDraftKey[] = []) => {
+    if (saving) return;
+    const clamped = clampInterval(String(next.checkIntervalMinutes ?? 60));
+    const sanitized: Settings = { ...next, checkIntervalMinutes: clamped };
     setSaving(true);
     try {
-      await SkillsService.SaveSettings(next);
+      await SkillsService.SaveSettings(sanitized);
+      for (const k of clearKeys) {
+        dirtyFieldsRef.current.delete(k);
+      }
+      if (clearKeys.includes('checkIntervalMinutes')) {
+        setIntervalInput(String(clamped));
+        setTextDraft((prev) => (prev ? { ...prev, checkIntervalMinutes: clamped } : prev));
+      }
       await refresh();
-      notify(t.settings.savedToast, 'success');
+      const nextT = getTranslations(sanitized.language);
+      notify(nextT.settings.savedToast, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -54,11 +117,37 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const saveImmediate = (patch: Partial<Settings>) => {
+    void persistSettings({ ...currentSettings, ...patch });
+  };
+
+  const saveTextForm = () => {
+    const clamped = clampInterval(intervalInput);
+    const next: Settings = {
+      ...currentSettings,
+      customStoreRoot: textDraft.customStoreRoot,
+      httpProxy: textDraft.httpProxy,
+      githubMirror: textDraft.githubMirror,
+      githubToken: textDraft.githubToken,
+      defaultEditor: textDraft.defaultEditor,
+      checkIntervalMinutes: clamped,
+    };
+    void persistSettings(next, [
+      'customStoreRoot',
+      'httpProxy',
+      'githubMirror',
+      'githubToken',
+      'defaultEditor',
+      'checkIntervalMinutes',
+    ]);
+  };
+
   const handlePickStore = async () => {
     try {
       const dir = await SkillsService.PickStoreRootFolder();
       if (dir) {
-        await save({ ...form, customStoreRoot: dir });
+        await persistSettings({ ...currentSettings, customStoreRoot: dir }, ['customStoreRoot']);
+        setTextDraft((prev) => (prev ? { ...prev, customStoreRoot: dir } : prev));
       }
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
@@ -74,7 +163,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             disabled={saving}
-            onClick={() => void save(form)}
+            onClick={saveTextForm}
             className="fluent-btn fluent-btn-primary"
           >
             <Save size={14} />
@@ -94,8 +183,8 @@ export const SettingsPage: React.FC = () => {
           description={t.settings.themeDesc}
           right={
             <SegmentedControl
-              value={form.theme}
-              onChange={(v) => void save({ ...form, theme: v as ThemeMode })}
+              value={currentSettings.theme}
+              onChange={(v) => saveImmediate({ theme: v as ThemeMode })}
               options={[
                 { value: ThemeMode.ThemeSystem, label: t.settings.themeSystem },
                 { value: ThemeMode.ThemeLight, label: t.settings.themeLight },
@@ -115,8 +204,9 @@ export const SettingsPage: React.FC = () => {
                 style={{ background: snapshot.systemTheme.accentColor }}
               />
               <ToggleSwitch
-                checked={form.followSystemAccent}
-                onChange={(next) => void save({ ...form, followSystemAccent: next })}
+                checked={currentSettings.followSystemAccent}
+                disabled={saving}
+                onChange={(next) => saveImmediate({ followSystemAccent: next })}
               />
             </div>
           }
@@ -127,11 +217,26 @@ export const SettingsPage: React.FC = () => {
           description={t.settings.langDesc}
           right={
             <SegmentedControl
-              value={form.language}
-              onChange={(v) => void save({ ...form, language: v as Language })}
+              value={currentSettings.language}
+              onChange={(v) => saveImmediate({ language: v as Language })}
               options={[
                 { value: Language.LangZhCN, label: '简体中文' },
                 { value: Language.LangEnUS, label: 'English' },
+              ]}
+            />
+          }
+        />
+        <SettingsCard
+          icon={<PanelTop size={16} />}
+          title={t.settings.navPosLabel}
+          description={t.settings.navPosDesc}
+          right={
+            <SegmentedControl
+              value={currentSettings.navPosition || NavPosition.NavLeft}
+              onChange={(v) => saveImmediate({ navPosition: v as NavPosition })}
+              options={[
+                { value: NavPosition.NavLeft, label: t.settings.navLeft },
+                { value: NavPosition.NavTop, label: t.settings.navTop },
               ]}
             />
           }
@@ -148,14 +253,20 @@ export const SettingsPage: React.FC = () => {
           title={t.settings.storePathLabel}
           description={snapshot.portable ? t.settings.portableOn : t.settings.portableOff}
           right={
-            <div className="flex items-center gap-2">
-              <Badge tone={snapshot.portable ? 'accent' : 'neutral'}>
-                {snapshot.storeRoot}
+            <div className="flex items-center gap-2 min-w-0 max-w-full flex-wrap justify-end">
+              <Badge tone={snapshot.portable ? 'accent' : 'neutral'} className="max-w-[280px] min-w-0 overflow-hidden">
+                <span className="truncate" title={snapshot.storeRoot}>
+                  {snapshot.storeRoot}
+                </span>
               </Badge>
               <button
                 type="button"
-                onClick={() => void SkillsService.OpenStoreFolder()}
-                className="fluent-btn text-[12px] py-1"
+                onClick={() =>
+                  void SkillsService.OpenStoreFolder().catch((err: any) =>
+                    notify(err?.message || String(err), 'error')
+                  )
+                }
+                className="fluent-btn text-[12px] py-1 shrink-0"
               >
                 <FolderOpen size={13} />
                 {t.settings.openDir}
@@ -173,11 +284,12 @@ export const SettingsPage: React.FC = () => {
                 <input
                   className="fluent-input w-[220px] font-mono text-[12px]"
                   placeholder="~/.skillsman"
-                  value={form.customStoreRoot}
-                  onChange={(e) => setForm({ ...form, customStoreRoot: e.target.value })}
+                  value={textDraft.customStoreRoot}
+                  onChange={(e) => updateTextField('customStoreRoot', e.target.value)}
                 />
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => void handlePickStore()}
                   className="fluent-btn text-[12px] py-1"
                 >
@@ -202,8 +314,8 @@ export const SettingsPage: React.FC = () => {
             <input
               className="fluent-input w-[240px] font-mono text-[12px]"
               placeholder="http://127.0.0.1:7890"
-              value={form.httpProxy}
-              onChange={(e) => setForm({ ...form, httpProxy: e.target.value })}
+              value={textDraft.httpProxy}
+              onChange={(e) => updateTextField('httpProxy', e.target.value)}
             />
           }
         />
@@ -215,8 +327,8 @@ export const SettingsPage: React.FC = () => {
             <input
               className="fluent-input w-[240px] font-mono text-[12px]"
               placeholder="https://gh-proxy.com/"
-              value={form.githubMirror}
-              onChange={(e) => setForm({ ...form, githubMirror: e.target.value })}
+              value={textDraft.githubMirror}
+              onChange={(e) => updateTextField('githubMirror', e.target.value)}
             />
           }
         />
@@ -229,8 +341,8 @@ export const SettingsPage: React.FC = () => {
               type="password"
               className="fluent-input w-[240px] font-mono text-[12px]"
               placeholder="ghp_..."
-              value={form.githubToken}
-              onChange={(e) => setForm({ ...form, githubToken: e.target.value })}
+              value={textDraft.githubToken}
+              onChange={(e) => updateTextField('githubToken', e.target.value)}
             />
           }
         />
@@ -247,8 +359,9 @@ export const SettingsPage: React.FC = () => {
           description={t.settings.closeToTrayDesc}
           right={
             <ToggleSwitch
-              checked={form.closeToTray}
-              onChange={(next) => void save({ ...form, closeToTray: next })}
+              checked={currentSettings.closeToTray}
+              disabled={saving}
+              onChange={(next) => saveImmediate({ closeToTray: next })}
             />
           }
         />
@@ -258,8 +371,9 @@ export const SettingsPage: React.FC = () => {
           description={t.settings.autoStartDesc}
           right={
             <ToggleSwitch
-              checked={form.autoStart}
-              onChange={(next) => void save({ ...form, autoStart: next })}
+              checked={currentSettings.autoStart}
+              disabled={saving}
+              onChange={(next) => saveImmediate({ autoStart: next })}
             />
           }
         />
@@ -274,17 +388,24 @@ export const SettingsPage: React.FC = () => {
                 min={15}
                 max={1440}
                 className="fluent-input w-[84px] text-center"
-                value={form.checkIntervalMinutes}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    checkIntervalMinutes: Math.max(15, Number(e.target.value) || 60),
-                  })
-                }
+                value={intervalInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setIntervalInput(val);
+                  dirtyFieldsRef.current.add('checkIntervalMinutes');
+                  const parsed = parseInt(val, 10);
+                  updateTextField('checkIntervalMinutes', Number.isNaN(parsed) ? 60 : parsed);
+                }}
+                onBlur={() => {
+                  const clamped = clampInterval(intervalInput);
+                  setIntervalInput(String(clamped));
+                  updateTextField('checkIntervalMinutes', clamped);
+                }}
               />
               <ToggleSwitch
-                checked={form.autoCheckUpdates}
-                onChange={(next) => void save({ ...form, autoCheckUpdates: next })}
+                checked={currentSettings.autoCheckUpdates}
+                disabled={saving}
+                onChange={(next) => saveImmediate({ autoCheckUpdates: next })}
               />
             </div>
           }
@@ -297,8 +418,8 @@ export const SettingsPage: React.FC = () => {
             <input
               className="fluent-input w-[220px] font-mono text-[12px]"
               placeholder="code"
-              value={form.defaultEditor}
-              onChange={(e) => setForm({ ...form, defaultEditor: e.target.value })}
+              value={textDraft.defaultEditor}
+              onChange={(e) => updateTextField('defaultEditor', e.target.value)}
             />
           }
         />
@@ -308,7 +429,7 @@ export const SettingsPage: React.FC = () => {
       <SettingsCard
         icon={<Info size={16} />}
         title={`SkillsMan v${snapshot.appVersion}`}
-        description="Go + Wails v3 + React · Windows 11 Fluent Mica · Native System Tray"
+        description={t.settings.aboutDesc}
       />
     </div>
   );

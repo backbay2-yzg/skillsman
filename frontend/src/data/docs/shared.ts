@@ -174,11 +174,12 @@ export const BUILTIN_AGENTS_DOC: AgentPresetDoc[] = [
 export const SKILL_TEMPLATES: SkillTemplateDoc[] = [
   {
     id: 'tpl-minimal',
-    badge: 'Starter',
-    titleZh: '极简入门模板（适合 1 分钟创建新 Skill）',
-    titleEn: 'Minimal Starter Template (1-minute setup)',
-    descZh: '包含标准 YAML Frontmatter 与基础触发条件，适合把你常对 AI 重复说的一句话沉淀成 Skill。',
-    descEn: 'Includes standard YAML frontmatter and basic trigger rules—ideal for turning recurring prompts into a reusable Skill.',
+    badgeZh: '入门',
+    badgeEn: 'Starter',
+    titleZh: '极简入门模板',
+    titleEn: 'Minimal Starter',
+    descZh: '把你常对 AI 重复说的话，1 分钟沉淀成标准 Skill。',
+    descEn: 'Turn recurring prompt instructions into a reusable Skill in 1 minute.',
     code: `---
 name: My First Skill
 description: Explain concisely when the AI agent should apply this skill.
@@ -199,11 +200,12 @@ tags: [starter, productivity]
   },
   {
     id: 'tpl-review',
-    badge: 'Review',
-    titleZh: '代码审查与安全自检模板',
-    titleEn: 'Code Review & Guardrails Template',
-    descZh: '让 AI 在提交或重构前自动按清单排查空指针、边界错误与重复代码。',
-    descEn: 'Instructs AI agents to run a structured checklist for edge cases, security, and duplication before finishing edits.',
+    badgeZh: '审查',
+    badgeEn: 'Review',
+    titleZh: '代码审查自检模板',
+    titleEn: 'Code Review Guardrails',
+    descZh: '让 AI 在改完代码后自动排查边界错误、安全问题与重复代码。',
+    descEn: 'Run a structured checklist for edge cases, security, and duplication before finishing edits.',
     code: `---
 name: Clean Code Reviewer
 description: Review modified files for correctness, edge cases, duplication, and clear error handling.
@@ -226,11 +228,12 @@ Run before concluding any non-trivial code change or when the user asks for a re
   },
   {
     id: 'tpl-project',
-    badge: 'Project',
-    titleZh: '项目技术栈约束模板（配合项目级分配）',
-    titleEn: 'Project Stack Convention Template',
-    descZh: '绑定到特定代码仓库，统一告诉所有协作 Agent 本项目使用的框架、包管理器和目录规范。',
-    descEn: 'Bind to a specific project so every enabled agent follows the same stack, package manager, and folder conventions.',
+    badgeZh: '项目',
+    badgeEn: 'Project',
+    titleZh: '项目技术栈约束模板',
+    titleEn: 'Project Stack Convention',
+    descZh: '绑定到指定代码仓库，统一告诉所有 AI 工具该项目使用的框架与命令规范。',
+    descEn: 'Bind to a specific repository so every agent follows the same stack and test commands.',
     code: `---
 name: Project Stack Conventions
 description: Enforce project-specific tech stack, package manager, and coding conventions.

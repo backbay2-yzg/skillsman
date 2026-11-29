@@ -2,6 +2,7 @@ package skillpkg
 
 import (
 	"archive/zip"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,7 +13,28 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
+	"time"
 )
+
+var fallbackIDSeq atomic.Uint64
+
+// NewID generates a collision-safe identifier with the given prefix and slug.
+func NewID(prefix, slug string) string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		suffix := hex.EncodeToString(b[:])
+		if slug == "" {
+			return fmt.Sprintf("%s-%s", prefix, suffix)
+		}
+		return fmt.Sprintf("%s-%s-%s", prefix, slug, suffix)
+	}
+	n := fallbackIDSeq.Add(1)
+	if slug == "" {
+		return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), n)
+	}
+	return fmt.Sprintf("%s-%s-%d-%d", prefix, slug, time.Now().UnixNano(), n)
+}
 
 // SkillMeta holds parsed metadata from a skill's SKILL.md frontmatter.
 type SkillMeta struct {
@@ -21,6 +43,27 @@ type SkillMeta struct {
 	Author      string
 	Version     string
 	Tags        []string
+}
+
+func resolveWalkRoot(dir string) string {
+	cur := filepath.Clean(dir)
+	for i := 0; i < 8; i++ {
+		info, err := os.Lstat(cur)
+		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			break
+		}
+		target, err := os.Readlink(cur)
+		if err != nil {
+			break
+		}
+		target = strings.TrimPrefix(target, `\??\`)
+		target = strings.TrimPrefix(target, `\\?\`)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(cur), target)
+		}
+		cur = filepath.Clean(target)
+	}
+	return cur
 }
 
 // ParseSkillDir reads SKILL.md (or skill.md) inside dir and extracts metadata, body, and relative file list.
@@ -33,9 +76,10 @@ func ParseSkillDir(dir string) (SkillMeta, string, []string, error) {
 		return SkillMeta{}, "", nil, fmt.Errorf("not a directory: %s", dir)
 	}
 
+	walkRoot := resolveWalkRoot(dir)
 	var files []string
 	var skillMDPath string
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -45,7 +89,7 @@ func ParseSkillDir(dir string) (SkillMeta, string, []string, error) {
 			}
 			return nil
 		}
-		rel, err := filepath.Rel(dir, p)
+		rel, err := filepath.Rel(walkRoot, p)
 		if err != nil {
 			return err
 		}
@@ -75,7 +119,7 @@ func ParseSkillDir(dir string) (SkillMeta, string, []string, error) {
 
 // ParseSkillMD extracts YAML frontmatter fields and the markdown body from raw SKILL.md content.
 func ParseSkillMD(raw string, fallbackName string) (SkillMeta, string) {
-	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized := strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n")
 	meta := SkillMeta{Name: fallbackName}
 	body := normalized
 
@@ -183,8 +227,34 @@ func parseFrontmatter(fm string, meta *SkillMeta) {
 func cleanYAMLValue(v string) string {
 	v = strings.TrimSpace(v)
 	if len(v) >= 2 {
-		if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
-			return v[1 : len(v)-1]
+		if v[0] == '"' && v[len(v)-1] == '"' {
+			inner := v[1 : len(v)-1]
+			var sb strings.Builder
+			sb.Grow(len(inner))
+			for i := 0; i < len(inner); i++ {
+				if inner[i] == '\\' && i+1 < len(inner) {
+					next := inner[i+1]
+					switch next {
+					case '"', '\\':
+						sb.WriteByte(next)
+						i++
+						continue
+					case 'n':
+						sb.WriteByte('\n')
+						i++
+						continue
+					case 't':
+						sb.WriteByte('\t')
+						i++
+						continue
+					}
+				}
+				sb.WriteByte(inner[i])
+			}
+			return sb.String()
+		}
+		if v[0] == '\'' && v[len(v)-1] == '\'' {
+			return strings.ReplaceAll(v[1:len(v)-1], "''", "'")
 		}
 	}
 	return v
@@ -197,7 +267,43 @@ func parseInlineList(v string) []string {
 	if v == "" {
 		return nil
 	}
-	parts := strings.Split(v, ",")
+	var parts []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	for i := 0; i < len(v); i++ {
+		ch := v[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if quote == '"' && ch == '\\' {
+			cur.WriteByte(ch)
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			cur.WriteByte(ch)
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ',' {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	parts = append(parts, cur.String())
+
 	var out []string
 	for _, p := range parts {
 		if cleaned := cleanYAMLValue(p); cleaned != "" {
@@ -213,8 +319,9 @@ func inferDescription(body string) string {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") {
 			continue
 		}
-		if len(trimmed) > 180 {
-			return trimmed[:177] + "..."
+		runes := []rune(trimmed)
+		if len(runes) > 180 {
+			return string(runes[:177]) + "..."
 		}
 		return trimmed
 	}
@@ -280,17 +387,32 @@ func SerializeSkillMD(name, description, author, version string, tags []string, 
 }
 
 func yamlQuote(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	if s == "" {
 		return `""`
 	}
-	needsQuote := strings.ContainsAny(s, ":#{}[]&*!|>\"'%@`") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, " ")
+	needsQuote := strings.ContainsAny(s, ":#{}[]&*!|>\"'%@`,") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, " ")
 	if needsQuote {
 		escaped := strings.ReplaceAll(s, `\`, `\\`)
 		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 		return `"` + escaped + `"`
 	}
 	return s
+}
+
+func isWindowsReservedName(slug string) bool {
+	base := slug
+	if idx := strings.IndexByte(base, '.'); idx >= 0 {
+		base = base[:idx]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }
 
 // SanitizeSlug converts an arbitrary name into a safe Windows directory slug.
@@ -317,16 +439,23 @@ func SanitizeSlug(name string) string {
 		}
 	}
 	out := strings.Trim(sb.String(), "-_.")
+	if runes := []rune(out); len(runes) > 64 {
+		out = strings.Trim(string(runes[:64]), "-_.")
+	}
 	if out == "" {
 		return "skill"
+	}
+	if isWindowsReservedName(out) {
+		return out + "-skill"
 	}
 	return out
 }
 
 // HashDir computes a deterministic SHA-256 digest of all files inside dir (excluding .git).
 func HashDir(dir string) (string, error) {
+	walkRoot := resolveWalkRoot(dir)
 	var paths []string
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -336,7 +465,7 @@ func HashDir(dir string) (string, error) {
 			}
 			return nil
 		}
-		rel, err := filepath.Rel(dir, p)
+		rel, err := filepath.Rel(walkRoot, p)
 		if err != nil {
 			return err
 		}
@@ -352,7 +481,7 @@ func HashDir(dir string) (string, error) {
 	for _, rel := range paths {
 		h.Write([]byte(rel))
 		h.Write([]byte{0})
-		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+		f, err := os.Open(filepath.Join(walkRoot, filepath.FromSlash(rel)))
 		if err != nil {
 			return "", err
 		}
@@ -371,14 +500,15 @@ func CopyDir(src, dst string) error {
 	if err := os.MkdirAll(dst, 0755); err != nil {
 		return err
 	}
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
+	walkSrc := resolveWalkRoot(src)
+	return filepath.WalkDir(walkSrc, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		rel, err := filepath.Rel(src, p)
+		rel, err := filepath.Rel(walkSrc, p)
 		if err != nil {
 			return err
 		}
@@ -415,6 +545,11 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
+const (
+	maxZipTotalBytes int64 = 100 << 20
+	maxZipFileBytes  int64 = 25 << 20
+)
+
 // ExtractZipSkill extracts a ZIP archive into destDir with zip-slip protection and finds the folder containing SKILL.md.
 func ExtractZipSkill(zipPath, destDir string) (string, error) {
 	r, err := zip.OpenReader(zipPath)
@@ -423,16 +558,27 @@ func ExtractZipSkill(zipPath, destDir string) (string, error) {
 	}
 	defer r.Close()
 
-	cleanDest := filepath.Clean(destDir)
+	cleanDest, err := filepath.Abs(filepath.Clean(destDir))
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(cleanDest, 0755); err != nil {
 		return "", err
 	}
 
+	var totalBytes int64
 	for _, f := range r.File {
-		target := filepath.Join(cleanDest, filepath.FromSlash(f.Name))
-		cleanTarget := filepath.Clean(target)
-		// Reject zip-slip traversal outside destDir
-		if cleanTarget != cleanDest && !strings.HasPrefix(cleanTarget, cleanDest+string(filepath.Separator)) {
+		if strings.ContainsRune(f.Name, 0) {
+			return "", fmt.Errorf("illegal zip entry path: %s", f.Name)
+		}
+		nativeName := filepath.FromSlash(f.Name)
+		if filepath.VolumeName(nativeName) != "" || filepath.IsAbs(nativeName) || strings.HasPrefix(nativeName, string(filepath.Separator)) {
+			return "", fmt.Errorf("illegal zip entry path: %s", f.Name)
+		}
+		cleanTarget := filepath.Clean(filepath.Join(cleanDest, nativeName))
+		rel, relErr := filepath.Rel(cleanDest, cleanTarget)
+		// Reject zip-slip traversal outside destDir (works even when destDir is a drive root)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			return "", fmt.Errorf("illegal zip entry path: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
@@ -453,7 +599,7 @@ func ExtractZipSkill(zipPath, destDir string) (string, error) {
 			rc.Close()
 			return "", err
 		}
-		_, copyErr := io.Copy(out, rc)
+		n, copyErr := io.Copy(out, io.LimitReader(rc, maxZipFileBytes+1))
 		closeErr := out.Close()
 		rc.Close()
 		if copyErr != nil {
@@ -462,16 +608,36 @@ func ExtractZipSkill(zipPath, destDir string) (string, error) {
 		if closeErr != nil {
 			return "", closeErr
 		}
+		if n > maxZipFileBytes {
+			return "", fmt.Errorf("zip entry %s exceeds max file size limit", f.Name)
+		}
+		totalBytes += n
+		if totalBytes > maxZipTotalBytes {
+			return "", errors.New("zip archive exceeds total extracted size limit")
+		}
 	}
 
-	// Find SKILL.md at root or first shallowest directory containing SKILL.md
-	var candidates []string
+	// Find SKILL.md at root or shallowest directory containing SKILL.md
+	type candidate struct {
+		path  string
+		depth int
+	}
+	var candidates []candidate
 	_ = filepath.WalkDir(cleanDest, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
 		if !d.IsDir() && strings.EqualFold(d.Name(), "SKILL.md") {
-			candidates = append(candidates, filepath.Dir(p))
+			dir := filepath.Dir(p)
+			rel, err := filepath.Rel(cleanDest, dir)
+			if err != nil {
+				return nil
+			}
+			depth := 0
+			if rel != "." {
+				depth = strings.Count(filepath.ToSlash(rel), "/") + 1
+			}
+			candidates = append(candidates, candidate{path: dir, depth: depth})
 		}
 		return nil
 	})
@@ -479,7 +645,13 @@ func ExtractZipSkill(zipPath, destDir string) (string, error) {
 		return "", errors.New("ZIP archive does not contain a SKILL.md file")
 	}
 	sort.Slice(candidates, func(i, j int) bool {
-		return len(candidates[i]) < len(candidates[j])
+		if candidates[i].depth != candidates[j].depth {
+			return candidates[i].depth < candidates[j].depth
+		}
+		if len(candidates[i].path) != len(candidates[j].path) {
+			return len(candidates[i].path) < len(candidates[j].path)
+		}
+		return candidates[i].path < candidates[j].path
 	})
-	return candidates[0], nil
+	return candidates[0].path, nil
 }

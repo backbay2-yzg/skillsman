@@ -4,6 +4,7 @@
 export {
     DeployMode,
     Language,
+    NavPosition,
     ScopeKind,
     ThemeMode
 } from "./models.js";

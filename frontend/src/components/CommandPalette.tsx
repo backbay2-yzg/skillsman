@@ -52,7 +52,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'act-sync',
         label: t.syncAll,
-        sub: 'Action · Deploy Global, User & Project targets',
+        sub: t.palette.actionSyncSub,
         icon: <RefreshCw size={15} />,
         action: () => void runSyncAll(),
       },
@@ -85,7 +85,7 @@ export const CommandPalette: React.FC = () => {
       items.push({
         id: 'nav-' + n.id,
         label: n.label,
-        sub: 'Navigate',
+        sub: t.palette.navigate,
         icon: n.icon,
         action: () => setActiveTab(n.id),
       });
@@ -95,7 +95,7 @@ export const CommandPalette: React.FC = () => {
       items.push({
         id: 'sk-' + sk.id,
         label: sk.name,
-        sub: `Skill · ${sk.slug} ${sk.description ? '· ' + sk.description : ''}`,
+        sub: `${t.palette.skillPrefix} · ${sk.slug} ${sk.description ? '· ' + sk.description : ''}`,
         icon: <BookOpen size={15} />,
         action: () => openSkillDrawer(sk.id),
       });
@@ -105,7 +105,7 @@ export const CommandPalette: React.FC = () => {
       items.push({
         id: 'wf-' + wf.id,
         label: wf.name,
-        sub: `Workflow · ${(wf.stages ?? []).length} stages`,
+        sub: `${t.palette.workflowPrefix} · ${(wf.stages ?? []).length} ${t.common.stagesUnit}`,
         icon: <GitBranch size={15} />,
         action: () => setActiveTab('workflows'),
       });
@@ -115,7 +115,7 @@ export const CommandPalette: React.FC = () => {
       items.push({
         id: 'proj-' + p.id,
         label: p.name,
-        sub: `Project · ${p.path}`,
+        sub: `${t.palette.projectPrefix} · ${p.path}`,
         icon: <FolderGit2 size={15} />,
         action: () => setActiveTab('projects'),
       });
@@ -186,7 +186,7 @@ export const CommandPalette: React.FC = () => {
         <div className="max-h-[340px] overflow-y-auto fluent-scroll p-2 space-y-0.5">
           {filtered.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-[var(--text-secondary)]">
-              No matching items
+              {t.common.noMatchingItems}
             </div>
           ) : (
             filtered.map((item, idx) => (

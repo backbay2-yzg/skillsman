@@ -386,6 +386,13 @@ export function ToggleProjectWorkflow(projectID: string, agentID: string, workfl
 }
 
 /**
+ * ToggleProjectWorkflowMute mutes or unmutes a project-inherited workflow for a specific agent.
+ */
+export function ToggleProjectWorkflowMute(projectID: string, agentID: string, workflowID: string, muted: boolean): $CancellablePromise<model$0.SyncSummary> {
+    return $Call.ByID(2979229583, projectID, agentID, workflowID, muted);
+}
+
+/**
  * TraceSkill returns all active/muted deployment locations for a skill.
  */
 export function TraceSkill(skillID: string): $CancellablePromise<model$0.SkillTraceItem[] | null> {

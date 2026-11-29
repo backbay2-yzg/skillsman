@@ -2,6 +2,8 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,22 +17,29 @@ import (
 	"skillsman/internal/skillpkg"
 )
 
-func buildHTTPClient(settings model.Settings) *http.Client {
-	tr := &http.Transport{}
+func buildHTTPClient(settings model.Settings) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if p := strings.TrimSpace(settings.HTTPProxy); p != "" {
-		if parsed, err := url.Parse(p); err == nil {
+		parsed, err := ValidateProxyURL(p)
+		if err != nil {
+			return nil, err
+		}
+		if parsed != nil {
 			tr.Proxy = http.ProxyURL(parsed)
 		}
 	}
 	return &http.Client{
 		Transport: tr,
 		Timeout:   15 * time.Second,
-	}
+	}, nil
 }
 
 // SearchRegistry queries skills.sh or a custom JSON registry source for matching skills.
 func SearchRegistry(reg model.RegistrySource, query string, settings model.Settings) ([]model.RegistryItem, error) {
-	client := buildHTTPClient(settings)
+	client, err := buildHTTPClient(settings)
+	if err != nil {
+		return nil, err
+	}
 	q := strings.TrimSpace(query)
 
 	var endpoints []string
@@ -86,8 +95,9 @@ func fetchRegistryEndpoint(client *http.Client, endpoint, registryID, token stri
 	}
 	req.Header.Set("User-Agent", "SkillsMan/1.0")
 	req.Header.Set("Accept", "application/json")
-	if token != "" && strings.Contains(strings.ToLower(endpoint), "github") {
-		req.Header.Set("Authorization", "Bearer "+token)
+	tok := strings.TrimSpace(token)
+	if tok != "" && !strings.ContainsAny(tok, "\r\n\x00") && isTrustedGitHubHTTPS(endpoint) {
+		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
 	resp, err := client.Do(req)
@@ -178,7 +188,7 @@ func parseRegistryRecord(m map[string]any, registryID string) model.RegistryItem
 	installs := num("installs", "installCount", "downloads", "stars")
 
 	// skills.sh style "source": "owner/repo" or "owner/repo/skills/foo"
-	if repoURL != "" && !strings.HasPrefix(repoURL, "http") && !strings.HasPrefix(repoURL, "git@") {
+	if repoURL != "" && !strings.HasPrefix(repoURL, "http://") && !strings.HasPrefix(repoURL, "https://") && !strings.HasPrefix(repoURL, "git@") && !strings.HasPrefix(repoURL, "ssh://") {
 		parts := strings.Split(strings.Trim(repoURL, "/"), "/")
 		if len(parts) >= 2 {
 			ownerRepo := parts[0] + "/" + parts[1]
@@ -246,26 +256,47 @@ func filterRegistryItems(items []model.RegistryItem, query string) []model.Regis
 	return out
 }
 
-// InstallFromRegistryItem clones/updates the item's source repo and installs the target skill.
-func InstallFromRegistryItem(
+// RegistryRepoKey computes a deterministic, collision-resistant cache key for a registry item's repository URL.
+func RegistryRepoKey(rawURL string) (string, string, error) {
+	normURL, err := ValidateRepoURL(rawURL)
+	if err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(normURL)))
+	shortHash := hex.EncodeToString(sum[:])[:8]
+	repoName := InferRepoName(normURL)
+	repoSlug := skillpkg.SanitizeSlug(repoName)
+	if runes := []rune(repoSlug); len(runes) > 31 {
+		repoSlug = strings.TrimRight(string(runes[:31]), "-")
+	}
+	if repoSlug == "" {
+		repoSlug = "repo"
+	}
+	return "reg-" + repoSlug + "-" + shortHash, normURL, nil
+}
+
+// PrepareRegistryRepo clones/updates the registry item's source repo and resolves its subpath outside store locks.
+func PrepareRegistryRepo(
 	item model.RegistryItem,
 	reposCacheRoot string,
-	storeRoot string,
-	existing []model.Skill,
 	settings model.Settings,
-) (model.Skill, bool, error) {
+) (model.RepoSource, string, error) {
 	if strings.TrimSpace(item.RepoURL) == "" {
-		return model.Skill{}, false, fmt.Errorf("registry item %q has no repository URL", item.Name)
+		return model.RepoSource{}, "", fmt.Errorf("registry item %q has no repository URL", item.Name)
 	}
-	repoKey := "reg-" + skillpkg.SanitizeSlug(inferRepoName(item.RepoURL))
+	repoKey, normURL, err := RegistryRepoKey(item.RepoURL)
+	if err != nil {
+		return model.RepoSource{}, "", err
+	}
+	repoName := InferRepoName(normURL)
 	tmpRepo := model.RepoSource{
 		ID:        repoKey,
-		Name:      inferRepoName(item.RepoURL),
-		URL:       NormalizeRepoURL(item.RepoURL),
+		Name:      repoName,
+		URL:       normURL,
 		CachePath: filepath.Join(reposCacheRoot, repoKey),
 	}
 	if err := SyncRepo(&tmpRepo, reposCacheRoot, settings); err != nil {
-		return model.Skill{}, false, err
+		return model.RepoSource{}, "", err
 	}
 
 	subpath := strings.TrimSpace(item.Subpath)
@@ -293,7 +324,21 @@ func InstallFromRegistryItem(
 			subpath = "."
 		}
 	}
+	return tmpRepo, subpath, nil
+}
 
+// InstallFromRegistryItem clones/updates the item's source repo and installs the target skill.
+func InstallFromRegistryItem(
+	item model.RegistryItem,
+	reposCacheRoot string,
+	storeRoot string,
+	existing []model.Skill,
+	settings model.Settings,
+) (model.Skill, bool, error) {
+	tmpRepo, subpath, err := PrepareRegistryRepo(item, reposCacheRoot, settings)
+	if err != nil {
+		return model.Skill{}, false, err
+	}
 	sk, updated, err := InstallSkillFromRepo(tmpRepo, subpath, storeRoot, existing)
 	if err != nil {
 		return model.Skill{}, false, err

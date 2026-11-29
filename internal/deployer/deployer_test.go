@@ -200,3 +200,81 @@ func TestDeployJunctionCopyDotProtectionConflictsAndGitignore(t *testing.T) {
 		t.Fatalf("expected central store skill untouched after junction removal: %v", err)
 	}
 }
+
+func TestProjectRelDirTraversalAndScanPrefixGuards(t *testing.T) {
+	for _, bad := range []string{"../outside", `..\..\escape`, ".", "/abs", `C:\abs`} {
+		if _, err := ValidateProjectRelDir(bad); err == nil {
+			t.Fatalf("expected ValidateProjectRelDir to reject %q", bad)
+		}
+	}
+
+	tmp := t.TempDir()
+	storeRoot := filepath.Join(tmp, "store")
+	guidesRoot := filepath.Join(tmp, "guides")
+	projDir := filepath.Join(tmp, "proj")
+	agentUserDir := filepath.Join(tmp, "agent-user")
+	siblingStore := filepath.Join(tmp, "store-backup", "custom-skill")
+	for _, d := range []string{storeRoot, guidesRoot, projDir, agentUserDir, siblingStore} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(siblingStore, "SKILL.md"), []byte("---\nname: Sibling\n---\nBody\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Junction pointing to store-backup (sibling sharing store prefix) MUST still be scanned as unmanaged
+	siblingLink := filepath.Join(agentUserDir, "custom-skill")
+	if err := winutil.CreateJunction(siblingLink, siblingStore); err != nil {
+		t.Fatal(err)
+	}
+	detected := ScanLocalUnmanagedSkills(model.AppState{
+		Agents: []model.AgentProfile{{ID: "a1", Name: "A1", Enabled: true, UserSkillsDir: agentUserDir}},
+	}, storeRoot)
+	if len(detected) != 1 || detected[0].Slug != "custom-skill" {
+		t.Fatalf("expected sibling junction detected as unmanaged, got %+v", detected)
+	}
+
+	// SyncProject must error when agent has escaping ProjectSkillsRelDir
+	sk := makeTestSkill(t, storeRoot, "sk1", "safe-skill", "body")
+	escapeState := model.AppState{
+		Skills: []model.Skill{sk},
+		Agents: []model.AgentProfile{{ID: "evil", Name: "Evil", Enabled: true, ProjectSkillsRelDir: "../outside"}},
+		Projects: []model.Project{{
+			ID:              "p1",
+			Name:            "Proj",
+			Path:            projDir,
+			EnabledAgentIDs: []string{"evil"},
+			DirectSkillIDs:  []string{"sk1"},
+		}},
+	}
+	sum := SyncProject(&escapeState, guidesRoot, "p1")
+	if len(sum.Errors) == 0 {
+		t.Fatalf("expected SyncProject error for escaping ProjectSkillsRelDir")
+	}
+
+	// Untracked arbitrary path must be rejected by ResolveConflictBackupOverwrite
+	untracked := filepath.Join(tmp, "untracked-dir")
+	if err := os.MkdirAll(untracked, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveConflictBackupOverwrite(&escapeState, untracked, filepath.Join(tmp, "backups"), guidesRoot); err == nil {
+		t.Fatalf("expected error backing up untracked non-conflict path")
+	}
+
+	// AdoptSkillDirWithSlug avoids tmpDir basename when preferredSlug is provided
+	zipRootTmp := filepath.Join(tmp, "skillsman-zip-999999")
+	if err := os.MkdirAll(zipRootTmp, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(zipRootTmp, "SKILL.md"), []byte("---\nname: Root Zip Skill\n---\nBody\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := AdoptSkillDirWithSlug(&escapeState, zipRootTmp, "Root Zip Skill", storeRoot, "local")
+	if err != nil {
+		t.Fatalf("AdoptSkillDirWithSlug failed: %v", err)
+	}
+	if adopted.Slug != "root-zip-skill" {
+		t.Fatalf("expected preferred slug root-zip-skill, got %q", adopted.Slug)
+	}
+}

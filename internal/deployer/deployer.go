@@ -1,6 +1,7 @@
 package deployer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,31 @@ import (
 	"skillsman/internal/skillpkg"
 	"skillsman/internal/winutil"
 )
+
+type guideArtifact struct {
+	dir  string
+	hash string
+}
+
+// ValidateProjectRelDir ensures an agent's ProjectSkillsRelDir is either empty or a safe relative subdirectory inside a project.
+func ValidateProjectRelDir(rel string) (string, error) {
+	trimmed := strings.TrimSpace(rel)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsRune(trimmed, 0) {
+		return "", errors.New("project skills relative dir contains invalid null byte")
+	}
+	native := filepath.FromSlash(trimmed)
+	if filepath.VolumeName(native) != "" || filepath.IsAbs(native) || strings.HasPrefix(native, string(filepath.Separator)) {
+		return "", fmt.Errorf("project skills dir must be relative: %s", trimmed)
+	}
+	cleaned := filepath.Clean(native)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("project skills dir escapes project root: %s", trimmed)
+	}
+	return cleaned, nil
+}
 
 type desiredTarget struct {
 	Key             string
@@ -52,7 +78,12 @@ func findSkill(state model.AppState, id string) (model.Skill, bool) {
 	return model.Skill{}, false
 }
 
-func buildWorkflowGuideDir(guidesRoot string, state model.AppState, wf model.Workflow) (string, string, error) {
+func buildWorkflowGuideDir(guidesRoot string, state model.AppState, wf model.Workflow, cache map[string]guideArtifact) (string, string, error) {
+	if cache != nil {
+		if cached, ok := cache[wf.ID]; ok {
+			return cached.dir, cached.hash, nil
+		}
+	}
 	skillsByID := make(map[string]model.Skill, len(state.Skills))
 	for _, s := range state.Skills {
 		skillsByID[s.ID] = s
@@ -64,19 +95,32 @@ func buildWorkflowGuideDir(guidesRoot string, state model.AppState, wf model.Wor
 		return stages[i].Order < stages[j].Order
 	})
 
+	isEn := state.Settings.Language == model.LangEnUS
 	var body strings.Builder
-	body.WriteString("# 工作流编排指引: " + wf.Name + "\n\n")
+	if isEn {
+		body.WriteString("# Workflow Guide: " + wf.Name + "\n\n")
+	} else {
+		body.WriteString("# 工作流编排指引: " + wf.Name + "\n\n")
+	}
 	if strings.TrimSpace(wf.Description) != "" {
 		body.WriteString(wf.Description + "\n\n")
 	}
-	body.WriteString("## 执行阶段与技能顺序\n\n")
+	if isEn {
+		body.WriteString("## Stages & Skills Order\n\n")
+	} else {
+		body.WriteString("## 执行阶段与技能顺序\n\n")
+	}
 	for idx, stg := range stages {
 		body.WriteString(fmt.Sprintf("### %d. %s\n", idx+1, stg.Name))
 		if strings.TrimSpace(stg.Description) != "" {
 			body.WriteString(stg.Description + "\n")
 		}
 		if len(stg.SkillIDs) == 0 {
-			body.WriteString("- （暂无分配技能）\n\n")
+			if isEn {
+				body.WriteString("- (No skills assigned)\n\n")
+			} else {
+				body.WriteString("- （暂无分配技能）\n\n")
+			}
 			continue
 		}
 		for _, sid := range stg.SkillIDs {
@@ -91,17 +135,24 @@ func buildWorkflowGuideDir(guidesRoot string, state model.AppState, wf model.Wor
 		body.WriteString("\n")
 	}
 
-	slug := "workflow-" + skillpkg.SanitizeSlug(wf.Slug)
-	if slug == "workflow-" || slug == "workflow-skill" {
-		slug = "workflow-" + skillpkg.SanitizeSlug(wf.Name)
+	slugBase := strings.TrimSpace(wf.Slug)
+	if slugBase == "" {
+		slugBase = wf.Name
 	}
+	slug := "workflow-" + skillpkg.SanitizeSlug(slugBase)
 	guideDir := filepath.Join(guidesRoot, slug)
 	if err := os.MkdirAll(guideDir, 0755); err != nil {
 		return "", "", err
 	}
+	guideTitle := "工作流: " + wf.Name
+	guideDesc := "SkillsMan 自动生成的工作流编排指引：" + wf.Name
+	if isEn {
+		guideTitle = "Workflow: " + wf.Name
+		guideDesc = "SkillsMan generated workflow orchestration guide for " + wf.Name
+	}
 	md := skillpkg.SerializeSkillMD(
-		"Workflow: "+wf.Name,
-		"SkillsMan generated workflow orchestration guide for "+wf.Name,
+		guideTitle,
+		guideDesc,
 		"SkillsMan",
 		"1.0",
 		[]string{"workflow", wf.Slug},
@@ -111,10 +162,13 @@ func buildWorkflowGuideDir(guidesRoot string, state model.AppState, wf model.Wor
 		return "", "", err
 	}
 	hash, err := skillpkg.HashDir(guideDir)
+	if err == nil && cache != nil {
+		cache[wf.ID] = guideArtifact{dir: guideDir, hash: hash}
+	}
 	return guideDir, hash, err
 }
 
-func collectDesiredForAgentUser(state *model.AppState, guidesRoot string, agent model.AgentProfile, desired map[string]desiredTarget) error {
+func collectDesiredForAgentUser(state *model.AppState, guidesRoot string, agent model.AgentProfile, desired map[string]desiredTarget, guideCache map[string]guideArtifact) error {
 	if !agent.Enabled {
 		return nil
 	}
@@ -151,7 +205,7 @@ func collectDesiredForAgentUser(state *model.AppState, guidesRoot string, agent 
 			if !wf.GenerateGuide {
 				continue
 			}
-			guideDir, hash, err := buildWorkflowGuideDir(guidesRoot, *state, wf)
+			guideDir, hash, err := buildWorkflowGuideDir(guidesRoot, *state, wf, guideCache)
 			if err != nil {
 				return err
 			}
@@ -176,21 +230,38 @@ func collectDesiredForAgentUser(state *model.AppState, guidesRoot string, agent 
 	return nil
 }
 
-func collectDesiredForProject(state *model.AppState, guidesRoot string, proj model.Project, desired map[string]desiredTarget) ([]string, error) {
-	if proj.Path == "" {
+func isPathWithin(baseDir, targetPath string) (string, bool) {
+	cleanBase := filepath.Clean(baseDir)
+	cleanTarget := filepath.Clean(targetPath)
+	rel, err := filepath.Rel(cleanBase, cleanTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+func collectDesiredForProject(state *model.AppState, guidesRoot string, proj model.Project, desired map[string]desiredTarget, guideCache map[string]guideArtifact) ([]string, error) {
+	if strings.TrimSpace(proj.Path) == "" {
 		return nil, nil
 	}
-	if st, err := os.Stat(proj.Path); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("project directory unavailable: %s", proj.Path)
+	cleanProjPath := filepath.Clean(proj.Path)
+	if st, err := os.Stat(cleanProjPath); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("project directory unavailable: %s", cleanProjPath)
 	}
 
 	var managedRelPaths []string
 	for _, agentID := range proj.EnabledAgentIDs {
 		agent, ok := findAgent(*state, agentID)
-		if !ok || strings.TrimSpace(agent.ProjectSkillsRelDir) == "" {
+		if !ok {
 			continue
 		}
-		relDir := filepath.FromSlash(agent.ProjectSkillsRelDir)
+		relDir, relErr := ValidateProjectRelDir(agent.ProjectSkillsRelDir)
+		if relErr != nil {
+			return managedRelPaths, relErr
+		}
+		if relDir == "" {
+			continue
+		}
 
 		for _, entry := range resolver.ResolveForProjectAgent(*state, proj.ID, agentID) {
 			if !entry.Active {
@@ -200,7 +271,11 @@ func collectDesiredForProject(state *model.AppState, guidesRoot string, proj mod
 			if !ok || isProtectedName(sk.Slug) {
 				continue
 			}
-			target := filepath.Join(proj.Path, relDir, sk.Slug)
+			target := filepath.Join(cleanProjPath, relDir, sk.Slug)
+			rel, inside := isPathWithin(cleanProjPath, target)
+			if !inside {
+				return managedRelPaths, fmt.Errorf("target path escapes project directory: %s", target)
+			}
 			key := resolver.NormalizePathKey(target)
 			desired[key] = desiredTarget{
 				Key:             key,
@@ -214,9 +289,7 @@ func collectDesiredForProject(state *model.AppState, guidesRoot string, proj mod
 				SourceStorePath: sk.StorePath,
 				SourceHash:      sk.ContentHash,
 			}
-			if rel, err := filepath.Rel(proj.Path, target); err == nil {
-				managedRelPaths = append(managedRelPaths, rel)
-			}
+			managedRelPaths = append(managedRelPaths, rel)
 		}
 
 		if proj.WorkflowGuideEnabled {
@@ -224,12 +297,16 @@ func collectDesiredForProject(state *model.AppState, guidesRoot string, proj mod
 				if !wf.GenerateGuide {
 					continue
 				}
-				guideDir, hash, err := buildWorkflowGuideDir(guidesRoot, *state, wf)
+				guideDir, hash, err := buildWorkflowGuideDir(guidesRoot, *state, wf, guideCache)
 				if err != nil {
 					return managedRelPaths, err
 				}
 				slug := filepath.Base(guideDir)
-				target := filepath.Join(proj.Path, relDir, slug)
+				target := filepath.Join(cleanProjPath, relDir, slug)
+				rel, inside := isPathWithin(cleanProjPath, target)
+				if !inside {
+					return managedRelPaths, fmt.Errorf("guide path escapes project directory: %s", target)
+				}
 				key := resolver.NormalizePathKey(target)
 				mode := agent.DefaultDeployMode
 				if proj.DeployModeOverride != "" {
@@ -252,18 +329,50 @@ func collectDesiredForProject(state *model.AppState, guidesRoot string, proj mod
 					IsWorkflowGuide: true,
 					WorkflowID:      wf.ID,
 				}
-				if rel, err := filepath.Rel(proj.Path, target); err == nil {
-					managedRelPaths = append(managedRelPaths, rel)
-				}
+				managedRelPaths = append(managedRelPaths, rel)
 			}
 		}
 	}
 	return managedRelPaths, nil
 }
 
+func pruneOrphanedGuides(state *model.AppState, guidesRoot string) {
+	if strings.TrimSpace(guidesRoot) == "" {
+		return
+	}
+	activeSlugs := make(map[string]bool)
+	for _, wf := range state.Workflows {
+		if wf.GenerateGuide {
+			slugBase := strings.TrimSpace(wf.Slug)
+			if slugBase == "" {
+				slugBase = wf.Name
+			}
+			activeSlugs[strings.ToLower("workflow-"+skillpkg.SanitizeSlug(slugBase))] = true
+		}
+	}
+	for _, rec := range state.Deployments {
+		if rec.IsWorkflowGuide && rec.SourceStorePath != "" {
+			activeSlugs[strings.ToLower(filepath.Base(rec.SourceStorePath))] = true
+		}
+	}
+	entries, err := os.ReadDir(guidesRoot)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if !activeSlugs[strings.ToLower(entry.Name())] {
+			_ = os.RemoveAll(filepath.Join(guidesRoot, entry.Name()))
+		}
+	}
+}
+
 // SyncAll reconciles every enabled agent's user directory and every project.
 func SyncAll(state *model.AppState, guidesRoot string) model.SyncSummary {
 	desired := make(map[string]desiredTarget)
+	guideCache := make(map[string]guideArtifact)
 	summary := model.SyncSummary{
 		Conflicts: []model.ConflictItem{},
 		Errors:    []string{},
@@ -271,13 +380,13 @@ func SyncAll(state *model.AppState, guidesRoot string) model.SyncSummary {
 	}
 
 	for _, a := range state.Agents {
-		if err := collectDesiredForAgentUser(state, guidesRoot, a, desired); err != nil {
+		if err := collectDesiredForAgentUser(state, guidesRoot, a, desired, guideCache); err != nil {
 			summary.Errors = append(summary.Errors, err.Error())
 		}
 	}
 
 	for i := range state.Projects {
-		relPaths, err := collectDesiredForProject(state, guidesRoot, state.Projects[i], desired)
+		relPaths, err := collectDesiredForProject(state, guidesRoot, state.Projects[i], desired, guideCache)
 		if err != nil {
 			summary.Errors = append(summary.Errors, err.Error())
 			continue
@@ -293,12 +402,14 @@ func SyncAll(state *model.AppState, guidesRoot string) model.SyncSummary {
 	}
 
 	reconcile(state, desired, func(_ model.DeploymentRecord) bool { return true }, func(_ model.ConflictItem) bool { return false }, false, &summary)
+	pruneOrphanedGuides(state, guidesRoot)
 	return summary
 }
 
 // SyncProject reconciles deployments only for the specified project ID.
 func SyncProject(state *model.AppState, guidesRoot string, projectID string) model.SyncSummary {
 	desired := make(map[string]desiredTarget)
+	guideCache := make(map[string]guideArtifact)
 	summary := model.SyncSummary{
 		Conflicts: []model.ConflictItem{},
 		Errors:    []string{},
@@ -307,7 +418,7 @@ func SyncProject(state *model.AppState, guidesRoot string, projectID string) mod
 
 	for i := range state.Projects {
 		if state.Projects[i].ID == projectID {
-			relPaths, err := collectDesiredForProject(state, guidesRoot, state.Projects[i], desired)
+			relPaths, err := collectDesiredForProject(state, guidesRoot, state.Projects[i], desired, guideCache)
 			if err != nil {
 				summary.Errors = append(summary.Errors, err.Error())
 				return summary
@@ -422,7 +533,7 @@ func reconcile(
 	}
 
 	state.Conflicts = append(preservedConflicts, newConflicts...)
-	summary.Conflicts = state.Conflicts
+	summary.Conflicts = append([]model.ConflictItem{}, newConflicts...)
 }
 
 func removeManagedPath(rec model.DeploymentRecord) error {
@@ -724,13 +835,39 @@ func CheckHealth(state model.AppState) []model.HealthIssue {
 
 // ResolveConflictBackupOverwrite moves an unmanaged conflicting folder into backups/ and re-syncs.
 func ResolveConflictBackupOverwrite(state *model.AppState, targetPath, backupsDir, guidesDir string) (model.SyncSummary, error) {
+	if strings.TrimSpace(targetPath) == "" {
+		return model.SyncSummary{}, errors.New("target path is required")
+	}
 	clean := filepath.Clean(targetPath)
 	if isProtectedName(filepath.Base(clean)) {
 		return model.SyncSummary{}, fmt.Errorf("protected directory cannot be overwritten: %s", clean)
 	}
+	key := resolver.NormalizePathKey(clean)
+	knownTarget := false
+	for _, c := range state.Conflicts {
+		if resolver.NormalizePathKey(c.TargetPath) == key {
+			knownTarget = true
+			break
+		}
+	}
+	if !knownTarget {
+		if _, ok := state.Deployments[key]; ok {
+			knownTarget = true
+		}
+	}
+	if !knownTarget {
+		return model.SyncSummary{}, fmt.Errorf("target path is not a tracked conflict or deployment: %s", clean)
+	}
 	if _, err := os.Lstat(clean); err == nil {
-		stamp := time.Now().Format("20060102-150405")
-		backupDest := filepath.Join(backupsDir, stamp+"_"+filepath.Base(clean))
+		stamp := time.Now().Format("20060102-150405.000000000")
+		baseName := stamp + "_" + filepath.Base(clean)
+		backupDest := filepath.Join(backupsDir, baseName)
+		for idx := 2; ; idx++ {
+			if _, statErr := os.Lstat(backupDest); os.IsNotExist(statErr) {
+				break
+			}
+			backupDest = filepath.Join(backupsDir, fmt.Sprintf("%s-%d", baseName, idx))
+		}
 		if err := os.MkdirAll(backupsDir, 0755); err != nil {
 			return model.SyncSummary{}, err
 		}
@@ -740,7 +877,6 @@ func ResolveConflictBackupOverwrite(state *model.AppState, targetPath, backupsDi
 	}
 
 	// Remove from conflict list and ensure deployment tracking is fresh
-	key := resolver.NormalizePathKey(clean)
 	delete(state.Deployments, key)
 	filtered := state.Conflicts[:0]
 	for _, c := range state.Conflicts {
@@ -794,6 +930,14 @@ func moveOrCopyReplace(src, dst string) error {
 
 // AdoptSkillDir imports an existing local skill directory into the central store.
 func AdoptSkillDir(state *model.AppState, sourceDir, storeRoot, sourceType string) (model.Skill, error) {
+	return AdoptSkillDirWithSlug(state, sourceDir, "", storeRoot, sourceType)
+}
+
+// AdoptSkillDirWithSlug imports an existing local skill directory into the central store using an optional preferred slug.
+func AdoptSkillDirWithSlug(state *model.AppState, sourceDir, preferredSlug, storeRoot, sourceType string) (model.Skill, error) {
+	if strings.TrimSpace(sourceDir) == "" {
+		return model.Skill{}, errors.New("source directory is required")
+	}
 	cleanSrc := filepath.Clean(sourceDir)
 	meta, _, files, err := skillpkg.ParseSkillDir(cleanSrc)
 	if err != nil {
@@ -801,6 +945,9 @@ func AdoptSkillDir(state *model.AppState, sourceDir, storeRoot, sourceType strin
 	}
 
 	baseSlug := skillpkg.SanitizeSlug(filepath.Base(cleanSrc))
+	if strings.TrimSpace(preferredSlug) != "" {
+		baseSlug = skillpkg.SanitizeSlug(preferredSlug)
+	}
 	if baseSlug == "skill" && meta.Name != "" {
 		baseSlug = skillpkg.SanitizeSlug(meta.Name)
 	}
@@ -808,15 +955,17 @@ func AdoptSkillDir(state *model.AppState, sourceDir, storeRoot, sourceType strin
 	destDir := filepath.Join(storeRoot, slug)
 
 	if err := skillpkg.CopyDir(cleanSrc, destDir); err != nil {
+		_ = os.RemoveAll(destDir)
 		return model.Skill{}, err
 	}
 	hash, err := skillpkg.HashDir(destDir)
 	if err != nil {
+		_ = os.RemoveAll(destDir)
 		return model.Skill{}, err
 	}
 	now := time.Now().Format(time.RFC3339)
 	sk := model.Skill{
-		ID:          "sk-" + slug + "-" + fmt.Sprintf("%d", time.Now().UnixNano()%100000),
+		ID:          skillpkg.NewID("sk", slug),
 		Slug:        slug,
 		Name:        meta.Name,
 		Description: meta.Description,
@@ -853,7 +1002,13 @@ func uniqueSlug(existing []model.Skill, base, storeRoot string) string {
 
 // ResolveConflictAdopt adopts an existing conflicting folder into the central store, assigns it, and syncs.
 func ResolveConflictAdopt(state *model.AppState, targetPath, storeRoot, guidesDir string) (model.Skill, model.SyncSummary, error) {
+	if strings.TrimSpace(targetPath) == "" {
+		return model.Skill{}, model.SyncSummary{}, errors.New("target path is required")
+	}
 	clean := filepath.Clean(targetPath)
+	if isProtectedName(filepath.Base(clean)) {
+		return model.Skill{}, model.SyncSummary{}, fmt.Errorf("protected directory cannot be adopted as conflict: %s", clean)
+	}
 	key := resolver.NormalizePathKey(clean)
 
 	var matchedConflict *model.ConflictItem
@@ -871,13 +1026,18 @@ func ResolveConflictAdopt(state *model.AppState, targetPath, storeRoot, guidesDi
 
 	if matchedConflict != nil {
 		// Remove old unmanaged dir now that it is safely copied into central store
-		isJ, _ := winutil.IsJunction(clean)
-		if isJ {
-			_ = winutil.RemoveJunction(clean)
+		var rmErr error
+		if isJ, jerr := winutil.IsJunction(clean); jerr != nil {
+			rmErr = jerr
+		} else if isJ {
+			rmErr = winutil.RemoveJunction(clean)
 		} else {
-			_ = os.RemoveAll(clean)
+			rmErr = os.RemoveAll(clean)
 		}
-		// Remove old skill assignment if same slug? Bind new skill on same scope/agent if desired
+		if rmErr != nil {
+			_ = os.RemoveAll(sk.StorePath)
+			return model.Skill{}, model.SyncSummary{}, fmt.Errorf("failed to replace conflicting folder %s: %w", clean, rmErr)
+		}
 		if matchedConflict.Scope == model.ScopeUser {
 			for i := range state.Agents {
 				if state.Agents[i].ID == matchedConflict.AgentID {
@@ -934,10 +1094,14 @@ func ScanLocalUnmanagedSkills(state model.AppState, storeRoot string) []model.Lo
 			continue
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() || isProtectedName(entry.Name()) {
+			if isProtectedName(entry.Name()) {
 				continue
 			}
 			full := filepath.Join(dir, entry.Name())
+			isJ, _ := winutil.IsJunction(full)
+			if !entry.IsDir() && !isJ {
+				continue
+			}
 			key := resolver.NormalizePathKey(full)
 			if seenPaths[key] {
 				continue
@@ -945,9 +1109,11 @@ func ScanLocalUnmanagedSkills(state model.AppState, storeRoot string) []model.Lo
 			if _, managed := state.Deployments[key]; managed {
 				continue
 			}
-			if isJ, _ := winutil.IsJunction(full); isJ {
+			if isJ {
 				if target, err := winutil.ReadJunctionTarget(full); err == nil {
-					if strings.HasPrefix(strings.ToLower(target), strings.ToLower(filepath.Clean(storeRoot))) {
+					cleanStore := filepath.Clean(storeRoot)
+					cleanTarget := filepath.Clean(target)
+					if strings.EqualFold(cleanTarget, cleanStore) || strings.HasPrefix(strings.ToLower(cleanTarget), strings.ToLower(cleanStore)+string(filepath.Separator)) {
 						continue
 					}
 				}

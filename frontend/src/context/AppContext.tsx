@@ -1,12 +1,16 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Events } from '@wailsio/runtime';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
-import type {
-  AppSnapshot,
-  HealthIssue,
-  SyncSummary,
+import {
+  Language,
+  NavPosition,
+  ThemeMode,
+  type AppSnapshot,
+  type HealthIssue,
+  type Settings,
+  type SyncSummary,
 } from '../../bindings/skillsman/internal/model/models';
-import { getTranslations, Translations } from '../i18n/translations';
+import { formatMsg, getTranslations, Translations } from '../i18n/translations';
 
 export type NavTab =
   | 'dashboard'
@@ -39,9 +43,13 @@ interface AppContextValue {
   healthIssues: HealthIssue[];
   t: Translations;
   isDark: boolean;
+  navPosition: NavPosition;
+  setNavPosition: (pos: NavPosition) => Promise<void>;
+  toggleLanguage: () => Promise<void>;
+  toggleTheme: () => Promise<void>;
   refresh: () => Promise<void>;
   runSyncAll: () => Promise<SyncSummary | null>;
-  runHealthCheck: () => Promise<HealthIssue[]>;
+  runHealthCheck: (showToast?: boolean) => Promise<HealthIssue[]>;
   notify: (message: string, kind?: ToastItem['kind']) => void;
   toasts: ToastItem[];
   dismissToast: (id: number) => void;
@@ -61,11 +69,32 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
   };
 }
 
-function applyThemeTokens(snapshot: AppSnapshot | null) {
-  const themeSetting = snapshot?.state.settings.theme ?? 'system';
-  const sysDark = snapshot?.systemTheme?.isDark ?? window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = themeSetting === 'dark' || (themeSetting === 'system' && sysDark);
+function relativeLuminance(rgb: { r: number; g: number; b: number }): number {
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b);
+}
 
+function computeIsDark(
+  snapshot: AppSnapshot | null,
+  osDarkOverride: boolean | null,
+  initialMediaDark: boolean
+): boolean {
+  const themeSetting = snapshot?.state.settings.theme ?? 'system';
+  if (themeSetting === 'dark') return true;
+  if (themeSetting === 'light') return false;
+  if (osDarkOverride !== null) return osDarkOverride;
+  return snapshot?.systemTheme?.isDark ?? initialMediaDark;
+}
+
+function applyThemeTokens(
+  snapshot: AppSnapshot | null,
+  osDarkOverride: boolean | null,
+  initialMediaDark: boolean
+): boolean {
+  const isDark = computeIsDark(snapshot, osDarkOverride, initialMediaDark);
   const root = document.documentElement;
   if (isDark) {
     root.classList.add('dark');
@@ -83,6 +112,8 @@ function applyThemeTokens(snapshot: AppSnapshot | null) {
   const rgb = hexToRgb(accent);
   root.style.setProperty('--accent', accent);
   if (rgb) {
+    const lum = relativeLuminance(rgb);
+    root.style.setProperty('--accent-fg', lum > 0.2 ? '#0b1926' : '#ffffff');
     root.style.setProperty('--accent-soft', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isDark ? 0.16 : 0.13})`);
     root.style.setProperty('--accent-border', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isDark ? 0.36 : 0.34})`);
     // Brighten slightly on dark hover, darken on light hover
@@ -91,6 +122,8 @@ function applyThemeTokens(snapshot: AppSnapshot | null) {
     const hg = Math.max(0, Math.min(255, rgb.g + d));
     const hb = Math.max(0, Math.min(255, rgb.b + d));
     root.style.setProperty('--accent-hover', `rgb(${hr}, ${hg}, ${hb})`);
+  } else {
+    root.style.setProperty('--accent-fg', isDark ? '#0b1926' : '#ffffff');
   }
 
   return isDark;
@@ -105,9 +138,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [commandOpen, setCommandOpen] = useState(false);
   const [healthIssues, setHealthIssues] = useState<HealthIssue[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [osDarkOverride, setOsDarkOverride] = useState<boolean | null>(null);
+  const initialMediaDark = useMemo(
+    () =>
+      typeof window !== 'undefined' && window.matchMedia
+        ? window.matchMedia('(prefers-color-scheme: dark)').matches
+        : false,
+    []
+  );
+
+  const refreshSeqRef = useRef(0);
+  const healthSeqRef = useRef(0);
+  const settingsQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const toastIdRef = useRef(0);
+  const snapshotRef = useRef<AppSnapshot | null>(null);
+  snapshotRef.current = snapshot;
+  const osDarkOverrideRef = useRef<boolean | null>(osDarkOverride);
+  osDarkOverrideRef.current = osDarkOverride;
 
   const notify = useCallback((message: string, kind: ToastItem['kind'] = 'info') => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
+    const id = Date.now() * 1000 + (++toastIdRef.current % 1000);
     setToasts((prev) => [...prev.slice(-3), { id, message, kind }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -119,16 +169,116 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     try {
-      const snap = await SkillsService.GetSnapshot();
+      const [snap, issues] = await Promise.all([
+        SkillsService.GetSnapshot(),
+        SkillsService.CheckHealth(),
+      ]);
+      if (seq !== refreshSeqRef.current) return;
       setSnapshot(snap);
-      const issues = await SkillsService.CheckHealth();
       setHealthIssues(issues ?? []);
     } catch (err) {
       console.error('Failed to refresh snapshot', err);
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
+  }, []);
+
+  const t = useMemo(() => getTranslations(snapshot?.state.settings.language), [snapshot?.state.settings.language]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const isDark = useMemo(
+    () => computeIsDark(snapshot, osDarkOverride, initialMediaDark),
+    [snapshot, osDarkOverride, initialMediaDark]
+  );
+  const navPosition =
+    snapshot?.state.settings.navPosition === NavPosition.NavTop
+      ? NavPosition.NavTop
+      : NavPosition.NavLeft;
+
+  const enqueueSettingsUpdate = useCallback(
+    (
+      buildPatch: (cur: AppSnapshot) => Partial<Settings> | null,
+      opts?: { refreshHealth?: boolean }
+    ): Promise<void> => {
+      const task = settingsQueueRef.current.then(async () => {
+        const cur = snapshotRef.current;
+        if (!cur) return;
+        const patch = buildPatch(cur);
+        if (!patch) return;
+        const updated = await SkillsService.SaveSettings({
+          ...cur.state.settings,
+          ...patch,
+        });
+        snapshotRef.current = updated;
+        setSnapshot(updated);
+        if (opts?.refreshHealth) {
+          const seq = ++healthSeqRef.current;
+          const issues = (await SkillsService.CheckHealth()) ?? [];
+          if (seq === healthSeqRef.current) {
+            setHealthIssues(issues);
+          }
+        }
+      });
+      settingsQueueRef.current = task.catch(() => {});
+      return task.catch((err: any) => {
+        notify(err?.message || String(err), 'error');
+      });
+    },
+    [notify]
+  );
+
+  const setNavPosition = useCallback(
+    async (pos: NavPosition) =>
+      enqueueSettingsUpdate((cur) =>
+        cur.state.settings.navPosition === pos ? null : { navPosition: pos }
+      ),
+    [enqueueSettingsUpdate]
+  );
+
+  const toggleLanguage = useCallback(
+    async () =>
+      enqueueSettingsUpdate(
+        (cur) => ({
+          language:
+            cur.state.settings.language === Language.LangEnUS
+              ? Language.LangZhCN
+              : Language.LangEnUS,
+        }),
+        { refreshHealth: true }
+      ),
+    [enqueueSettingsUpdate]
+  );
+
+  const toggleTheme = useCallback(
+    async () =>
+      enqueueSettingsUpdate((cur) => {
+        const darkNow = computeIsDark(cur, osDarkOverrideRef.current, initialMediaDark);
+        return { theme: darkNow ? ThemeMode.ThemeLight : ThemeMode.ThemeDark };
+      }),
+    [enqueueSettingsUpdate, initialMediaDark]
+  );
+
+  useEffect(() => {
+    applyThemeTokens(snapshot, osDarkOverride, initialMediaDark);
+  }, [snapshot, osDarkOverride, initialMediaDark]);
+
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setOsDarkOverride(e.matches);
+      void SkillsService.GetSystemTheme()
+        .then((sys) => {
+          setSnapshot((prev) => (prev ? { ...prev, systemTheme: sys } : prev));
+        })
+        .catch(() => {});
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
   const runSyncAll = useCallback(async (): Promise<SyncSummary | null> => {
@@ -136,19 +286,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await SkillsService.SyncAll();
       await refresh();
-      const lang = snapshot?.state.settings.language;
-      if (res.conflicts && res.conflicts.length > 0) {
+      const curT = tRef.current;
+      if (res.errors && res.errors.length > 0) {
         notify(
-          lang === 'en-US'
-            ? `Synced with ${res.conflicts.length} conflict(s) protected`
-            : `同步完成（保留了 ${res.conflicts.length} 处冲突目录）`,
+          formatMsg(curT.common.syncPartialErrorsToast, {
+            count: res.errors.length,
+            first: res.errors[0],
+          }),
+          'error'
+        );
+      } else if (res.conflicts && res.conflicts.length > 0) {
+        notify(
+          formatMsg(curT.common.syncConflictsToast, {
+            count: res.conflicts.length,
+          }),
           'warning'
         );
       } else {
         notify(
-          lang === 'en-US'
-            ? `Synced: +${res.created} / ~${res.updated} / -${res.removed}`
-            : `同步完成：新建 ${res.created} · 更新 ${res.updated} · 清理 ${res.removed}`,
+          formatMsg(curT.common.syncSuccessToast, {
+            created: res.created,
+            updated: res.updated,
+            removed: res.removed,
+          }),
           'success'
         );
       }
@@ -159,18 +319,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setSyncing(false);
     }
-  }, [notify, refresh, snapshot?.state.settings.language]);
+  }, [notify, refresh]);
 
-  const runHealthCheck = useCallback(async (): Promise<HealthIssue[]> => {
+  const runHealthCheck = useCallback(async (showToast = false): Promise<HealthIssue[]> => {
     try {
       const issues = (await SkillsService.CheckHealth()) ?? [];
       setHealthIssues(issues);
+      if (showToast) {
+        if (issues.length === 0) {
+          notify(t.common.healthCheckOk, 'success');
+        } else {
+          notify(`${t.common.healthCheckIssues}: ${issues.length}`, 'warning');
+        }
+      }
       return issues;
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
       return [];
     }
-  }, [notify]);
+  }, [notify, t.common.healthCheckIssues, t.common.healthCheckOk]);
 
   useEffect(() => {
     void refresh();
@@ -187,7 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     const offUpdate = Events.On('update:available', (ev: any) => {
       if (ev?.data) {
-        notify(`Repos updated: ${ev.data}`, 'info');
+        notify(`${tRef.current.common.reposUpdated}: ${ev.data}`, 'info');
       }
       void refresh();
     });
@@ -205,9 +372,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [notify, refresh]);
 
-  const isDark = useMemo(() => applyThemeTokens(snapshot), [snapshot]);
-  const t = useMemo(() => getTranslations(snapshot?.state.settings.language), [snapshot?.state.settings.language]);
-
   const value = useMemo<AppContextValue>(
     () => ({
       snapshot,
@@ -223,6 +387,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       healthIssues,
       t,
       isDark,
+      navPosition,
+      setNavPosition,
+      toggleLanguage,
+      toggleTheme,
       refresh,
       runSyncAll,
       runHealthCheck,
@@ -240,6 +408,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       healthIssues,
       t,
       isDark,
+      navPosition,
+      setNavPosition,
+      toggleLanguage,
+      toggleTheme,
       refresh,
       runSyncAll,
       runHealthCheck,

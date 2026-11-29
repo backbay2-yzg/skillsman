@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Save,
@@ -14,6 +14,11 @@ import { useApp } from '../context/AppContext';
 import { Badge, PageHeader, SettingsCard, ToggleSwitch } from '../components/FluentUI';
 
 const COLORS = ['#0078D4', '#0F7B0F', '#8764B8', '#CA5010', '#038387', '#C239B3'];
+const NEW_WORKFLOW_ID = '__new__';
+
+function cloneWorkflow(wf: Workflow): Workflow {
+  return JSON.parse(JSON.stringify(wf)) as Workflow;
+}
 
 export const WorkflowsPage: React.FC = () => {
   const { snapshot, refresh, notify, t } = useApp();
@@ -25,25 +30,49 @@ export const WorkflowsPage: React.FC = () => {
 
   const [selectedId, setSelectedId] = useState<string>('');
   const [draft, setDraft] = useState<Workflow | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [bindingKey, setBindingKey] = useState<string | null>(null);
+
+  const prevSelectedIdRef = useRef<string>('');
+  const stageSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!selectedId && workflows.length > 0) {
-      setSelectedId(workflows[0].id);
+    if (selectedId === NEW_WORKFLOW_ID) {
+      prevSelectedIdRef.current = NEW_WORKFLOW_ID;
+      return;
     }
-  }, [workflows, selectedId]);
 
-  useEffect(() => {
+    const selectionChanged = prevSelectedIdRef.current !== selectedId;
     const found = workflows.find((w) => w.id === selectedId);
     if (found) {
-      setDraft(JSON.parse(JSON.stringify(found)));
-    } else if (workflows.length > 0) {
-      setSelectedId(workflows[0].id);
-      setDraft(JSON.parse(JSON.stringify(workflows[0])));
-    } else {
-      setDraft(null);
+      if (selectionChanged || !dirty) {
+        setDraft(cloneWorkflow(found));
+        setDirty(false);
+      }
+      prevSelectedIdRef.current = selectedId;
+      return;
     }
-  }, [selectedId, workflows]);
+
+    if (workflows.length > 0) {
+      const first = workflows[0];
+      prevSelectedIdRef.current = first.id;
+      setSelectedId(first.id);
+      setDraft(cloneWorkflow(first));
+      setDirty(false);
+    } else {
+      prevSelectedIdRef.current = '';
+      setSelectedId('');
+      setDraft(null);
+      setDirty(false);
+    }
+  }, [selectedId, workflows, dirty]);
+
+  const updateDraft = (updater: (prev: Workflow) => Workflow) => {
+    setDirty(true);
+    setDraft((prev) => (prev ? updater(prev) : prev));
+  };
 
   const skillById = useMemo(() => {
     const m = new Map<string, (typeof skills)[number]>();
@@ -52,33 +81,44 @@ export const WorkflowsPage: React.FC = () => {
   }, [skills]);
 
   const handleNewWorkflow = () => {
+    const baseSeq = ++stageSeqRef.current;
     const empty: Workflow = {
       id: '',
-      name: 'New Workflow',
+      name: t.workflows.defaultNewName,
       slug: '',
       description: '',
       color: COLORS[workflows.length % COLORS.length],
       generateGuide: false,
-      stages: [
-        { id: 'stg-1', name: '规划 / Plan', order: 1, skillIds: [] },
-        { id: 'stg-2', name: '实现 / Build', order: 2, skillIds: [] },
-        { id: 'stg-3', name: '验证 / Verify', order: 3, skillIds: [] },
-      ],
+      stages: t.workflows.defaultStages.map((stageName, i) => ({
+        id: `stg-${Date.now()}-${baseSeq}-${i + 1}`,
+        name: stageName,
+        order: i + 1,
+        skillIds: [],
+      })),
       createdAt: '',
       updatedAt: '',
     };
-    setSelectedId('');
+    prevSelectedIdRef.current = NEW_WORKFLOW_ID;
+    setSelectedId(NEW_WORKFLOW_ID);
     setDraft(empty);
+    setDirty(true);
   };
 
   const handleSave = async () => {
-    if (!draft) return;
+    if (!draft || saving) return;
+    if (!draft.name.trim()) {
+      notify(t.workflows.nameRequired, 'warning');
+      return;
+    }
     setSaving(true);
     try {
       const saved = await SkillsService.SaveWorkflow(draft);
       await refresh();
+      prevSelectedIdRef.current = saved.id;
       setSelectedId(saved.id);
-      notify(`Saved workflow ${saved.name}`, 'success');
+      setDraft(cloneWorkflow(saved));
+      setDirty(false);
+      notify(`${t.workflows.savedToast} ${saved.name}`, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
     } finally {
@@ -87,55 +127,78 @@ export const WorkflowsPage: React.FC = () => {
   };
 
   const handleDelete = async () => {
+    if (deleting) return;
     if (!draft?.id) {
-      setDraft(null);
+      setDirty(false);
+      if (workflows.length > 0) {
+        const first = workflows[0];
+        prevSelectedIdRef.current = first.id;
+        setSelectedId(first.id);
+        setDraft(cloneWorkflow(first));
+      } else {
+        prevSelectedIdRef.current = '';
+        setSelectedId('');
+        setDraft(null);
+      }
       return;
     }
+    setDeleting(true);
     try {
       await SkillsService.DeleteWorkflow(draft.id);
+      setDirty(false);
+      prevSelectedIdRef.current = '';
       setSelectedId('');
       await refresh();
-      notify('Deleted workflow', 'info');
+      notify(t.workflows.deletedToast, 'info');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setDeleting(false);
     }
   };
 
   const updateStage = (idx: number, updater: (s: WorkflowStage) => WorkflowStage) => {
-    if (!draft) return;
-    const stages = [...(draft.stages ?? [])];
-    stages[idx] = updater(stages[idx]);
-    setDraft({ ...draft, stages });
+    updateDraft((prev) => {
+      const stages = [...(prev.stages ?? [])];
+      if (!stages[idx]) return prev;
+      stages[idx] = updater(stages[idx]);
+      return { ...prev, stages };
+    });
   };
 
   const moveStage = (idx: number, delta: number) => {
-    if (!draft) return;
-    const stages = [...(draft.stages ?? [])];
-    const target = idx + delta;
-    if (target < 0 || target >= stages.length) return;
-    const tmp = stages[idx];
-    stages[idx] = stages[target];
-    stages[target] = tmp;
-    setDraft({ ...draft, stages });
+    updateDraft((prev) => {
+      const stages = [...(prev.stages ?? [])];
+      const target = idx + delta;
+      if (target < 0 || target >= stages.length) return prev;
+      const tmp = stages[idx];
+      stages[idx] = stages[target];
+      stages[target] = tmp;
+      const normalized = stages.map((s, i) => ({ ...s, order: i + 1 }));
+      return { ...prev, stages: normalized };
+    });
   };
 
   const addStage = () => {
-    if (!draft) return;
-    const stages = [...(draft.stages ?? [])];
-    stages.push({
-      id: `stg-${Date.now()}`,
-      name: `Stage ${stages.length + 1}`,
-      order: stages.length + 1,
-      skillIds: [],
+    updateDraft((prev) => {
+      const stages = [...(prev.stages ?? [])];
+      stages.push({
+        id: `stg-${Date.now()}-${++stageSeqRef.current}`,
+        name: `${t.workflows.stageDefaultPrefix} ${stages.length + 1}`,
+        order: stages.length + 1,
+        skillIds: [],
+      });
+      return { ...prev, stages };
     });
-    setDraft({ ...draft, stages });
   };
 
   const removeStage = (idx: number) => {
-    if (!draft) return;
-    const stages = [...(draft.stages ?? [])];
-    stages.splice(idx, 1);
-    setDraft({ ...draft, stages });
+    updateDraft((prev) => {
+      const stages = [...(prev.stages ?? [])];
+      stages.splice(idx, 1);
+      const normalized = stages.map((s, i) => ({ ...s, order: i + 1 }));
+      return { ...prev, stages: normalized };
+    });
   };
 
   const handleBind = async (
@@ -143,13 +206,17 @@ export const WorkflowsPage: React.FC = () => {
     targetId: string,
     enabled: boolean
   ) => {
-    if (!draft?.id) return;
+    if (!draft?.id || bindingKey) return;
+    const key = `${scope}:${targetId}`;
+    setBindingKey(key);
     try {
       await SkillsService.BindWorkflow(draft.id, scope, targetId, '', enabled);
       await refresh();
-      notify('Updated binding & synced', 'success');
+      notify(t.workflows.bindingUpdated, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setBindingKey(null);
     }
   };
 
@@ -194,10 +261,10 @@ export const WorkflowsPage: React.FC = () => {
                     <span className="font-semibold text-[13.5px] truncate">{wf.name}</span>
                   </div>
                   <div className="text-[11.5px] text-[var(--text-secondary)] mt-1">
-                    {(wf.stages ?? []).length} stages · {totalSkills} skills
+                    {(wf.stages ?? []).length} {t.common.stagesUnit} · {totalSkills} {t.common.skillsUnit}
                   </div>
                 </div>
-                {globalWfIds.has(wf.id) && <Badge tone="accent">Global</Badge>}
+                {globalWfIds.has(wf.id) && <Badge tone="accent">{t.matrix.globalBound}</Badge>}
               </button>
             );
           })}
@@ -208,7 +275,7 @@ export const WorkflowsPage: React.FC = () => {
           {!draft ? (
             <div className="fluent-card p-8 text-center text-[13px] text-[var(--text-secondary)]">
               <GitBranch size={24} className="mx-auto mb-2 text-[var(--accent)]" />
-              Select or create a workflow
+              {t.workflows.emptySelect}
             </div>
           ) : (
             <>
@@ -216,17 +283,19 @@ export const WorkflowsPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 flex-1 min-w-[200px]">
                     <input
-                      className="fluent-input flex-1 font-semibold text-[14px]"
+                      className="fluent-input flex-1 min-w-0 font-semibold text-[14px]"
                       placeholder={t.workflows.wfName}
                       value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                      onChange={(e) => updateDraft((d) => ({ ...d, name: e.target.value }))}
                     />
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 shrink-0">
                       {COLORS.map((c) => (
                         <button
                           key={c}
                           type="button"
-                          onClick={() => setDraft({ ...draft, color: c })}
+                          aria-label={`${t.workflows.wfColor} ${c}`}
+                          title={c}
+                          onClick={() => updateDraft((d) => ({ ...d, color: c }))}
                           className="w-5 h-5 rounded-full cursor-pointer border-2"
                           style={{
                             background: c,
@@ -239,14 +308,17 @@ export const WorkflowsPage: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={deleting || saving}
                       onClick={() => void handleDelete()}
                       className="fluent-btn text-[var(--danger)]"
+                      title={t.workflows.deleteWorkflow}
+                      aria-label={t.workflows.deleteWorkflow}
                     >
                       <Trash2 size={14} />
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || deleting}
                       onClick={() => void handleSave()}
                       className="fluent-btn fluent-btn-primary"
                     >
@@ -260,7 +332,7 @@ export const WorkflowsPage: React.FC = () => {
                   className="fluent-input w-full"
                   placeholder={t.workflows.wfDesc}
                   value={draft.description}
-                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                  onChange={(e) => updateDraft((d) => ({ ...d, description: e.target.value }))}
                 />
 
                 <SettingsCard
@@ -269,7 +341,7 @@ export const WorkflowsPage: React.FC = () => {
                   right={
                     <ToggleSwitch
                       checked={draft.generateGuide}
-                      onChange={(next) => setDraft({ ...draft, generateGuide: next })}
+                      onChange={(next) => updateDraft((d) => ({ ...d, generateGuide: next }))}
                     />
                   }
                 />
@@ -357,7 +429,7 @@ export const WorkflowsPage: React.FC = () => {
                         })}
 
                         <select
-                          className="fluent-input text-[12px] py-1"
+                          className="fluent-input text-[12px] py-1 max-w-full"
                           value=""
                           onChange={(e) => {
                             const sid = e.target.value;
@@ -394,6 +466,7 @@ export const WorkflowsPage: React.FC = () => {
                     <span className="text-[13px] font-medium">{t.workflows.bindGlobal}</span>
                     <ToggleSwitch
                       checked={globalWfIds.has(draft.id)}
+                      disabled={bindingKey !== null}
                       onChange={(next) => void handleBind('global', '', next)}
                     />
                   </div>
@@ -409,8 +482,9 @@ export const WorkflowsPage: React.FC = () => {
                           <button
                             key={a.id}
                             type="button"
+                            disabled={bindingKey !== null}
                             onClick={() => void handleBind('user', a.id, !bound)}
-                            className="px-2.5 py-1 rounded-md text-[12px] border cursor-pointer transition-colors"
+                            className="px-2.5 py-1 rounded-md text-[12px] border cursor-pointer transition-colors disabled:opacity-50"
                             style={
                               bound
                                 ? {
@@ -444,8 +518,9 @@ export const WorkflowsPage: React.FC = () => {
                             <button
                               key={p.id}
                               type="button"
+                              disabled={bindingKey !== null}
                               onClick={() => void handleBind('project', p.id, !bound)}
-                              className="px-2.5 py-1 rounded-md text-[12px] border cursor-pointer transition-colors"
+                              className="px-2.5 py-1 rounded-md text-[12px] border cursor-pointer transition-colors disabled:opacity-50"
                               style={
                                 bound
                                   ? {

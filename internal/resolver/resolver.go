@@ -67,6 +67,12 @@ func NormalizePathKey(p string) string {
 }
 
 func computeTargetStatus(state model.AppState, targetPath string, active bool, desiredMode model.DeployMode, storePath string) string {
+	if strings.TrimSpace(targetPath) == "" {
+		if !active {
+			return "inactive"
+		}
+		return "pending"
+	}
 	key := NormalizePathKey(targetPath)
 	for _, c := range state.Conflicts {
 		if NormalizePathKey(c.TargetPath) == key {
@@ -438,7 +444,7 @@ func BuildMatrix(state model.AppState, scope model.ScopeKind, projectID string) 
 	}
 
 	for _, a := range state.Agents {
-		if scope == model.ScopeProject && proj != nil && len(projAgents) > 0 {
+		if scope == model.ScopeProject && proj != nil {
 			if projAgents[a.ID] {
 				snap.Agents = append(snap.Agents, a)
 			}
@@ -446,7 +452,7 @@ func BuildMatrix(state model.AppState, scope model.ScopeKind, projectID string) 
 			snap.Agents = append(snap.Agents, a)
 		}
 	}
-	if len(snap.Agents) == 0 && len(state.Agents) > 0 {
+	if !(scope == model.ScopeProject && proj != nil) && len(snap.Agents) == 0 && len(state.Agents) > 0 {
 		snap.Agents = append(snap.Agents, state.Agents...)
 	}
 
@@ -482,10 +488,22 @@ func BuildMatrix(state model.AppState, scope model.ScopeKind, projectID string) 
 			Cells:       make([]model.MatrixCell, 0, len(snap.Agents)),
 		}
 		for _, a := range snap.Agents {
+			deployMode := a.DefaultDeployMode
+			if deployMode == "" {
+				deployMode = model.DeployJunction
+			}
+			if scope == model.ScopeProject && proj != nil {
+				if proj.DeployModeOverride != "" {
+					deployMode = model.DeployMode(proj.DeployModeOverride)
+				}
+				if ov, ok := proj.AgentOverrides[a.ID]; ok && ov.DeployMode != "" {
+					deployMode = model.DeployMode(ov.DeployMode)
+				}
+			}
 			cell := model.MatrixCell{
 				AgentID:    a.ID,
 				RowID:      wf.ID,
-				DeployMode: a.DefaultDeployMode,
+				DeployMode: deployMode,
 				Sources:    []string{},
 				Status:     "inactive",
 			}
@@ -494,7 +512,8 @@ func BuildMatrix(state model.AppState, scope model.ScopeKind, projectID string) 
 				projHas := toSet(proj.WorkflowIDs)[wf.ID]
 				extraHas := toSet(ov.ExtraWorkflowIDs)[wf.ID]
 				muted := toSet(ov.MutedWorkflowIDs)[wf.ID]
-				cell.Direct = projHas || extraHas
+				cell.Direct = extraHas
+				cell.Inherited = projHas && !muted
 				cell.Muted = projHas && muted && !extraHas
 				cell.Active = (projHas && !muted) || extraHas
 				if projHas {
@@ -553,11 +572,20 @@ func BuildMatrix(state model.AppState, scope model.ScopeKind, projectID string) 
 				cell.Status = eff.Status
 				cell.TargetPath = eff.TargetPath
 				for _, src := range eff.Sources {
-					if src == "direct" || src == "project-direct" || src == "agent-override" {
-						cell.Direct = true
-					}
-					if src == "global" || strings.HasPrefix(src, "workflow:") {
-						cell.Inherited = true
+					if scope == model.ScopeProject {
+						if src == "agent-override" {
+							cell.Direct = true
+						}
+						if !eff.Muted && (src == "project-direct" || strings.HasPrefix(src, "workflow:")) {
+							cell.Inherited = true
+						}
+					} else {
+						if src == "direct" {
+							cell.Direct = true
+						}
+						if !eff.Muted && (src == "global" || strings.HasPrefix(src, "workflow:")) {
+							cell.Inherited = true
+						}
 					}
 				}
 			}

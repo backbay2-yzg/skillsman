@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import * as SkillsService from '../../bindings/skillsman/internal/service/skillsservice';
 import { useApp } from '../context/AppContext';
+import { formatIssueKind } from '../i18n/translations';
 import { Badge, PageHeader, ToggleSwitch } from '../components/FluentUI';
 
 export const DashboardPage: React.FC = () => {
@@ -31,6 +32,10 @@ export const DashboardPage: React.FC = () => {
     t,
   } = useApp();
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [openingBrowser, setOpeningBrowser] = useState(false);
+  const [togglingWfId, setTogglingWfId] = useState<string | null>(null);
+  const [resolvingPath, setResolvingPath] = useState<string | null>(null);
 
   const st = snapshot?.state;
   const skills = st?.skills ?? [];
@@ -42,15 +47,20 @@ export const DashboardPage: React.FC = () => {
   const enabledAgents = agents.filter((a) => a.enabled);
 
   const handleToggleGlobalWf = async (wfId: string, enabled: boolean) => {
+    if (togglingWfId) return;
+    setTogglingWfId(wfId);
     try {
       await SkillsService.ToggleGlobalWorkflow(wfId, enabled);
       await refresh();
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setTogglingWfId(null);
     }
   };
 
   const handleCheckUpdates = async () => {
+    if (checkingUpdates) return;
     setCheckingUpdates(true);
     try {
       const updated = (await SkillsService.CheckAllUpdates()) ?? [];
@@ -69,32 +79,44 @@ export const DashboardPage: React.FC = () => {
   };
 
   const handleConflictBackup = async (targetPath: string) => {
+    if (resolvingPath) return;
+    setResolvingPath(targetPath);
     try {
       await SkillsService.ResolveConflictBackup(targetPath);
       await refresh();
-      notify('Backed up and synced', 'success');
+      notify(t.dashboard.backedUpSynced, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setResolvingPath(null);
     }
   };
 
   const handleConflictAdopt = async (targetPath: string) => {
+    if (resolvingPath) return;
+    setResolvingPath(targetPath);
     try {
       await SkillsService.ResolveConflictAdopt(targetPath);
       await refresh();
-      notify('Adopted into central store', 'success');
+      notify(t.dashboard.adoptedStore, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setResolvingPath(null);
     }
   };
 
   const handleForceSync = async (targetPath: string) => {
+    if (resolvingPath) return;
+    setResolvingPath(targetPath);
     try {
       await SkillsService.ForceSyncDrift(targetPath);
       await refresh();
-      notify('Synced target from central store', 'success');
+      notify(t.dashboard.forcedSynced, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
+    } finally {
+      setResolvingPath(null);
     }
   };
 
@@ -134,7 +156,12 @@ export const DashboardPage: React.FC = () => {
           <>
             <button
               type="button"
-              onClick={() => void runHealthCheck()}
+              disabled={checkingHealth}
+              onClick={() => {
+                if (checkingHealth) return;
+                setCheckingHealth(true);
+                void runHealthCheck(true).finally(() => setCheckingHealth(false));
+              }}
               className="fluent-btn"
             >
               <ShieldCheck size={15} className="text-[var(--accent)]" />
@@ -196,7 +223,10 @@ export const DashboardPage: React.FC = () => {
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <button
               type="button"
-              onClick={() =>
+              disabled={openingBrowser}
+              onClick={() => {
+                if (openingBrowser) return;
+                setOpeningBrowser(true);
                 void SkillsService.OpenDocsInBrowser(
                   'guide',
                   st?.settings.language ?? 'zh-CN',
@@ -204,7 +234,8 @@ export const DashboardPage: React.FC = () => {
                 )
                   .then(() => notify(t.docs.openedBrowserToast, 'success'))
                   .catch((err: any) => notify(err?.message || String(err), 'error'))
-              }
+                  .finally(() => setOpeningBrowser(false));
+              }}
               className="fluent-btn"
             >
               <ExternalLink size={14} />
@@ -261,12 +292,13 @@ export const DashboardPage: React.FC = () => {
                     <div className="min-w-0">
                       <div className="text-[13px] font-medium truncate">{wf.name}</div>
                       <div className="text-[11.5px] text-[var(--text-secondary)]">
-                        {(wf.stages ?? []).length} stages · {skillCount} skills
+                        {(wf.stages ?? []).length} {t.common.stagesUnit} · {skillCount} {t.common.skillsUnit}
                       </div>
                     </div>
                   </div>
                   <ToggleSwitch
                     checked={active}
+                    disabled={togglingWfId === wf.id}
                     onChange={(next) => void handleToggleGlobalWf(wf.id, next)}
                     label={wf.name}
                   />
@@ -310,7 +342,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={issue.kind === 'conflict' ? 'danger' : 'warning'}>
-                      {issue.kind}
+                      {formatIssueKind(issue.kind, t)}
                     </Badge>
                     <span className="font-medium text-[13px]">{issue.skillSlug}</span>
                     <span className="text-[12px] text-[var(--text-secondary)]">
@@ -326,6 +358,7 @@ export const DashboardPage: React.FC = () => {
                     <>
                       <button
                         type="button"
+                        disabled={resolvingPath === issue.targetPath}
                         onClick={() => void handleConflictAdopt(issue.targetPath)}
                         className="fluent-btn text-[12px] py-1 px-2.5"
                       >
@@ -334,6 +367,7 @@ export const DashboardPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={resolvingPath === issue.targetPath}
                         onClick={() => void handleConflictBackup(issue.targetPath)}
                         className="fluent-btn text-[12px] py-1 px-2.5"
                       >
@@ -345,6 +379,7 @@ export const DashboardPage: React.FC = () => {
                   {(issue.kind === 'drift' || issue.kind === 'broken-junction' || issue.kind === 'missing-target') && (
                     <button
                       type="button"
+                      disabled={resolvingPath === issue.targetPath}
                       onClick={() => void handleForceSync(issue.targetPath)}
                       className="fluent-btn fluent-btn-primary text-[12px] py-1 px-2.5"
                     >
@@ -386,7 +421,7 @@ export const DashboardPage: React.FC = () => {
               <div className="min-w-0">
                 <div className="text-[13px] font-medium truncate">{r.name || r.url}</div>
                 <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                  {r.lastCommit ? `SHA ${r.lastCommit.slice(0, 7)} · ${(r.discoveredSkills ?? []).length} skills` : r.url}
+                  {r.lastCommit ? `SHA ${r.lastCommit.slice(0, 7)} · ${(r.discoveredSkills ?? []).length} ${t.common.skillsUnit}` : r.url}
                 </div>
               </div>
               {r.hasUpdate ? (
@@ -394,7 +429,7 @@ export const DashboardPage: React.FC = () => {
               ) : r.lastCommit ? (
                 <Badge tone="success">{t.dashboard.upToDate}</Badge>
               ) : (
-                <Badge tone="neutral">Ready</Badge>
+                <Badge tone="neutral">{t.common.ready}</Badge>
               )}
             </div>
           ))}

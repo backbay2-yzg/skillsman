@@ -2,670 +2,678 @@ import type { LocalizedDocs } from './types.ts';
 
 export const ZH_CN_DOCS: LocalizedDocs = {
   locale: 'zh-CN',
-  hero: {
-    badge: '零基础通关指南 · 含完整功能手册',
-    title: 'SkillsMan 使用指南与功能文档',
-    subtitle:
-      '不管你是刚听说 AI Skill 的纯新手，还是同时用 Cursor、Claude Code、Antigravity 的多工具开发者，都能在几分钟内学会集中管理、按项目隔离并一键同步全部技能。',
-    tabGuide: '小白案例教程',
-    tabFeatures: '完整功能文档',
+  meta: {
+    pageTitle: '使用指南',
+    pageSubtitle: '从零上手到多项目隔离，按需查阅每一章',
+    brandTitle: 'SkillsMan 使用指南',
+    offlineBadge: '单文件离线文档',
     openBrowserBtn: '在浏览器中打开',
-    searchPlaceholder: '搜索教程案例、功能按钮、Agent 路径或排障关键词...',
-    progressLabel: '新手通关进度',
-    resetProgressBtn: '重置进度',
-  },
-  sandbox: {
-    badge: '新手练手沙盒',
-    title: '不敢乱改真实文件？先用一个练习用 Skill 跟着做',
-    descReady:
-      '点击下方按钮会在中央库创建一个带「skillsman-tutorial-demo」标签的示例 Skill（不会同步到任何 AI 目录，也不会影响你现有的任何文件）。',
-    descExists:
-      '练习用示例 Skill 已就绪！你可以点开它的详情抽屉看看 SKILL.md 长什么样，去「分配矩阵」开关试试效果，练完后点右侧一键清理。',
-    createBtn: '一键创建练习用示例 Skill',
-    openDrawerBtn: '预览 / 编辑示例 Skill',
-    goMatrixBtn: '去分配矩阵演练',
-    cleanupBtn: '一键清理练习 Skill',
-    createdToast: '已创建练习示例 Skill，跟着案例动手试试吧！',
-    cleanedToast: '已安全清理练习用示例 Skill（未影响任何真实 Skill）',
-  },
-  guide: {
-    conceptsTitle: '第 0 课：3 分钟看懂 4 个核心概念（零术语大白话）',
-    conceptsSubtitle: '先搞懂这 4 个生活类比，后面的所有操作点一下就通。',
-    concepts: [
-      {
-        id: 'concept-skill',
-        badge: '概念 1',
-        title: '什么是 Skill（技能包）？',
-        analogy: '就像给新员工发的《岗位操作手册》',
-        summary:
-          '一个 Skill 就是一个文件夹，里面核心是名为 SKILL.md 的说明书。AI 编程工具读到它后，就会按你写好的规范去写代码、做审查或写提交说明。',
-        details: [
-          '一个文件夹通常只放 1 份 SKILL.md，还可以附带脚本或参考文档。',
-          '以前你要在每个项目里复制粘贴提示词，现在做成 Skill 就能长期复用。',
-        ],
-      },
-      {
-        id: 'concept-store',
-        badge: '概念 2',
-        title: '什么是“中央库”？',
-        analogy: '你家的总书架，所有书只在这里放一份正本',
-        summary:
-          'SkillsMan 会把下载、导入、新建或收编的 Skill 统一存放在中央库（默认 ~/.skillsman/store），告别在 Cursor、Claude、Antigravity 文件夹里到处找复制品。',
-        details: [
-          '在「Skills 库」修改一次 SKILL.md 正本，所有链接过去的工具都会同步更新。',
-          '支持标准用户目录、自定义路径，以及放在 U 盘里的“绿色便携模式”。',
-        ],
-      },
-      {
-        id: 'concept-junction',
-        badge: '概念 3',
-        title: '什么是 Junction（目录联接）？',
-        analogy: 'Windows 自带的“任意门”——零占用、改一处处处同步',
-        summary:
-          '默认部署模式。它不会真的复制文件，而是在各 AI 工具目录里放一个指向中央库的 Windows 目录联接（Junction），无需管理员权限即可秒级创建。',
-        details: [
-          'AI 工具读起来和普通文件夹完全一致，但硬盘只占 1 份空间。',
-          '当你在线编辑并保存 SKILL.md 后，所有通过 Junction 挂载的 Agent 立刻生效。',
-        ],
-      },
-      {
-        id: 'concept-copy',
-        badge: '概念 4',
-        title: '什么时候用 Copy（真实复制）模式？',
-        analogy: '印一份独立复印件，打包带走也不丢',
-        summary:
-          '在项目级或团队协作场景，如果你要把 `.claude/skills` 提交进 Git 仓库给同事用，或者放进 Docker 容器编译，真实文件复制（Copy）比快捷方式更稳妥。',
-        details: [
-          '如果有人直接修改了复制出来的副本，SkillsMan 会在「总览」的「健康检查」里提示漂移（drift），不会悄悄覆盖你的改动。',
-        ],
-      },
-    ],
-    scopeDiagramTitle: '交互图解：中央库是如何流向各个 AI 工具的？',
-    scopeDiagramSubtitle: '点击下方任意一层，查看它管什么、什么时候该用它。',
-    scopeLayers: [
-      {
-        id: 'store',
-        badge: '0 · 唯一正本',
-        title: '中央库 (Central Store)',
-        pathHint: '~/.skillsman/store/<skill-slug>/',
-        meaning: '所有 Skill 的唯一“总部”。从市场下载、Git 拉取、本地收编或手动新建的技能都先进入这里。',
-        whenToUse: '当你想存放、查看、编辑或更新 Skill 正本时，都在「Skills 库」操作。',
-        ruleSummary: '入库不等于立即生效！入库只是把书放到总书架上，还需要通过下面三层中的任意一层“分配”出去。',
-      },
-      {
-        id: 'global',
-        badge: '1 · 全局级 (Global)',
-        title: '一次开关，所有已启用 Agent 全部生效',
-        pathHint: '自动继承到每个已启用 Agent 的用户目录',
-        meaning: '适合你每天、在任何项目都要用的通用技能（比如代码整洁规范、Git 提交规范、通用思考框架）。',
-        whenToUse: '想“装一次就让 Cursor、Claude Code、Antigravity 等全部都能用”时选它。',
-        ruleSummary: '所有在「Agent 配置」中开启的 Agent 都会继承全局项；若某个 Agent 不想要某项，可单独点为「屏蔽 (Muted)」。',
-      },
-      {
-        id: 'user',
-        badge: '2 · 用户级 (User Level)',
-        title: '只给某个特定 Agent 单独配菜',
-        pathHint: '例如 ~/.claude/skills/ 或 ~/.cursor/skills/',
-        meaning: '针对单个 AI 工具的用户级目录进行精细加减，不影响其他 AI 工具。',
-        whenToUse: '例如某个 Skill 专治 Claude Code，或者你想在 Antigravity 上取消继承某条全局 Skill。',
-        ruleSummary: '用户级「直配」优先级高于全局屏蔽，即“直接指派给我”优先于“全局默认”。',
-      },
-      {
-        id: 'project',
-        badge: '3 · 项目级 (Project Level)',
-        title: '只对某个本地代码仓库生效，不污染全局',
-        pathHint: '例如 <你的项目>/.claude/skills/ 或 .cursor/skills/',
-        meaning: '把特定技术栈或团队规范仅注入到指定项目文件夹，切换别的仓库完全互不干扰。',
-        whenToUse: '手里同时有 React 前端、Go 后端、公司私有项目时最推荐用项目级隔离。',
-        ruleSummary: '可按项目覆写 Junction/Copy 模式、自动维护 .gitignore 区块，还能在单项目里针对单个 Agent 做例外覆写。',
-      },
-    ],
-    matrixLegendTitle: '看懂「分配矩阵」里的 5 种状态徽章',
-    matrixLegendSubtitle: '点击矩阵单元格或表头即可切换，这些颜色和标签含义如下：',
-    matrixLegend: [
-      {
-        id: 'global',
-        label: '全局 / 继承',
-        tone: 'accent',
-        meaning: '该条目来自「全局级」勾选或已绑定的「工作流」，当前 Agent 自动继承生效。',
-        clickAction: '在全局视图或用户视图点击单元格，可将其单独切换为「屏蔽」。',
-      },
-      {
-        id: 'direct',
-        label: '直配',
-        tone: 'success',
-        meaning: '你在这个层级（用户级 / 项目级）明确为该 Agent 单独开启了此项。',
-        clickAction: '再次点击单元格可取消直配。',
-      },
-      {
-        id: 'muted',
-        label: '屏蔽',
-        tone: 'warning',
-        meaning: '虽然全局或项目开启了它，但你专门为当前 Agent 关闭了例外（不部署到它目录）。',
-        clickAction: '再次点击单元格即可「取消屏蔽」恢复继承。',
-      },
-      {
-        id: 'conflict',
-        label: '冲突',
-        tone: 'danger',
-        meaning: '目标路径上已经存在非 SkillsMan 管理的旧目录，或 Copy 副本被外部改过。SkillsMan 主动停手保护文件。',
-        clickAction: '前往「总览」的「状态与冲突处理」选择「收编入库」或「备份后覆盖」。',
-      },
-      {
-        id: 'inactive',
-        label: '未分配',
-        tone: 'neutral',
-        meaning: '该 Agent 目录里当前不会出现这个 Skill。',
-        clickAction: '在用户级或项目级点击一次单元格即可设为「直配」开启。',
-      },
-    ],
-    routeSwitchLabelA: '路线 A：6 步循序渐进通关课',
-    routeSwitchLabelB: '路线 B：按你的场景 1 分钟速通',
-    routeADesc: '适合从零完整掌握 SkillsMan：每完成一个案例勾选右侧复选框，系统会自动记住你的进度。',
-    routeBDesc: '如果你时间紧张，先对号入座选一条与你当前目标最接近的路线，直接跟着清单跳转实操。',
-    cases: [
-      {
-        id: 'case-1',
-        badge: '案例 1 · 新手必做',
-        title: '从在线市场 / Git 仓库安装第一个 Skill 并全局生效',
-        duration: '约 2 分钟',
-        scenario: '你刚打开 SkillsMan，中央库还是空的，想先装一个现成的优质 Skill 体验一下。',
-        goal: '从在线市场或官方 Git 仓库把 Skill 下载到中央库，并一键分发给你电脑上的全部 AI 编程工具。',
-        steps: [
-          {
-            title: '先确认本机哪些 AI 工具已开启',
-            detail:
-              '打开「Agent 配置」页面，查看上方带有绿色「本机已检测」标签的 Agent（如 Claude Code、Cursor、Antigravity 等）。确保右侧开关处于开启状态；如果你刚新装了某个 AI 工具，点右上角「重新扫描本机 Agent」。',
-            uiPath: '左侧导航 → Agent 配置',
-            targetTab: 'agents',
-            targetLabel: '去 Agent 配置查看',
-          },
-          {
-            title: '从在线市场或 Git 仓库下载 Skill 到中央库',
-            detail:
-              '切换到「仓库与市场」页面：方法一是在「在线市场 (skills.sh)」标签页搜索关键词（如 react、testing、commit），找到喜欢的条目点击「下载入库」；方法二是在「Git 仓库源」标签页对内置的 Anthropic Official Skills 点击「拉取并扫描」，勾选需要的 Skill 点「安装选中」。',
-            uiPath: '左侧导航 → 仓库与市场',
-            targetTab: 'repos',
-            targetLabel: '打开仓库与市场',
-            tip: '国内网络如果拉取 GitHub 较慢，可先在「设置」填入 HTTP/SOCKS5 代理或 GitHub 加速镜像前缀。',
-          },
-          {
-            title: '在分配矩阵打开「全局级」开关',
-            detail:
-              '进入「分配矩阵」页面（默认就在「全局级」视图），找到刚才入库的 Skill 那一行，点击最左侧的「全局」开关使其高亮开启。最后点击右上角蓝色的「立即同步全部」（或开启全局时系统会自动触发一次同步）。',
-            uiPath: '左侧导航 → 分配矩阵 → 全局列开关',
-            targetTab: 'matrix',
-            targetLabel: '去分配矩阵开启',
-          },
-        ],
-        verify:
-          '矩阵中所有已启用 Agent 列都会变为「全局 / 继承」状态；打开任意一个已启用 Agent 的目录（如 ~/.claude/skills/），能看到对应的 Skill 文件夹已出现，且顶部或抽屉显示 synced。',
-        advancedNote: {
-          title: '进阶原理解析：为什么在市场点完下载，AI 还是看不到？',
-          bullets: [
-            'SkillsMan 采用「入库」与「分配」分离的设计：下载只是把文件存进中央库（store/），不会贸然塞满所有工具目录。',
-            '只有在「分配矩阵」或「项目管理」里勾选分配后，部署器（Deployer）才会在对应目录建立 Windows Junction 联接或复制文件。',
-          ],
-        },
-        relatedRoles: ['role-solo'],
-      },
-      {
-        id: 'case-2',
-        badge: '案例 2 · 迁移与创作',
-        title: '一键收编本机散落的旧 Skills，或 1 分钟新建自己的 Skill',
-        duration: '约 3 分钟',
-        scenario: '你以前自己在 Cursor、Claude 或 Antigravity 里建过几个 SKILL.md，或者刚写好一段提示词想做成可复用的 Skill。',
-        goal: '把各处散落的旧技能收编进中央库统一接管，并学会用可视化抽屉创建与编辑 Skill。',
-        steps: [
-          {
-            title: '扫描并收编本机已有散落 Skills',
-            detail:
-              '进入「Skills 库」，点击右上角「扫描收编本机 Skills」。系统会自动扫描所有已配置 Agent 用户目录中尚未纳管的 Skill 文件夹，在弹窗中勾选它们并点击「收编选中项」。',
-            uiPath: '左侧导航 → Skills 库 → 扫描收编本机 Skills',
-            targetTab: 'library',
-            targetLabel: '去 Skills 库扫描',
-            tip: '放心勾选！收编会自动把原目录复制进中央库，同时保留该原 Agent 的用户级绑定并替换成安全联接，不会让原有工具失灵。',
-          },
-          {
-            title: '导入本地文件夹或 ZIP 压缩包（可选）',
-            detail:
-              '如果朋友发给你一个包含 SKILL.md 的文件夹或 .zip 压缩包，直接点「Skills 库」右上角的「导入文件夹」或「导入 ZIP」即可一键入库。',
-            uiPath: 'Skills 库 → 导入文件夹 / 导入 ZIP',
-          },
-          {
-            title: '新建并编辑你的第一个自定义 Skill',
-            detail:
-              '点击「新建 Skill」（或直接在本页面顶部沙盒一键创建练习示例），填好名称、描述、标签和正文，提交后会自动打开右侧详情抽屉。你可以切换「预览 / 编辑 / 生效链路」三个页签，改完点「保存并同步」或点图标直接用 VS Code 打开编辑。',
-            uiPath: 'Skills 库 → 新建 Skill → 右侧抽屉',
-          },
-        ],
-        verify:
-          '在「Skills 库」卡片列表能看到新收编或新建的卡片；如果刚才编辑了正文，所有已挂载此 Skill 的 Junction 目录会实时反映最新内容，Copy 模式目标也会自动更新。',
-        advancedNote: {
-          title: '进阶原理解析：收编时如果原目录与库里已有同名 Skill 怎么办？',
-          bullets: [
-            '扫描弹窗会用黄色「Slug exists」徽章提示重名；收编时会自动生成不冲突的唯一 slug（如 my-skill-2），不会覆盖中央库里已有的正本。',
-            '详情抽屉的「保存并同步」不仅保存 SKILL.md，还会重新计算目录内容 SHA-256 哈希并自动同步所有 Copy 模式副本。',
-          ],
-        },
-        relatedRoles: ['role-solo', 'role-migrate'],
-      },
-      {
-        id: 'case-3',
-        badge: '案例 3 · 项目隔离',
-        title: '为不同代码项目独立配 Skills，还不弄脏 Git 记录',
-        duration: '约 3 分钟',
-        scenario: '你同时维护前端项目 A 和后端项目 B，不想把后端规范塞进前端项目，也不想在 git status 里看到一堆未跟踪的技能目录。',
-        goal: '在「项目管理」中导入本地仓库，配好专属技能与 .gitignore 自动托管块，或按需切换 Copy 模式共享给团队。',
-        steps: [
-          {
-            title: '添加本地项目目录或批量扫描工作区',
-            detail:
-              '打开「项目管理」页面：单个项目点右上角「添加项目」选中代码根目录；如果一个文件夹下放了十几个项目，点「批量扫描工作区」选父目录，SkillsMan 会自动识别带 .git 或项目标识的子文件夹供勾选导入。',
-            uiPath: '左侧导航 → 项目管理 → 添加项目 / 批量扫描工作区',
-            targetTab: 'projects',
-            targetLabel: '去项目管理添加',
-          },
-          {
-            title: '勾选该项目使用的 Agents、工作流与直配 Skills',
-            detail:
-              '在右侧详情面板依次勾选「项目启用的 Agents」（比如只勾 Cursor 和 Claude Code），再按需点亮「绑定工作流」或「项目直配 Skills」。注意：这里只影响当前项目，不会影响你其他项目。',
-            uiPath: '项目管理 → 右侧详情面板',
-          },
-          {
-            title: '按个人隔离或团队共享选择部署模式与 .gitignore',
-            detail:
-              '如果是个人开发不想把本地目录提交到团队 Git，保持默认「跟随 Agent 默认 / Junction」并打开「自动维护 .gitignore 托管区块」；如果是要把项目技能随仓库提交给同事或 CI 使用，把「部署模式覆写」设为「真实文件复制 (Copy)」并关闭自动写 .gitignore。最后点「同步此项目」。',
-            uiPath: '项目管理 → 部署选项 → 同步此项目',
-            tip: '右键点击「项目直配 Skills」里的任意技能标签，可以直接弹出该 Skill 的预览与编辑抽屉！',
-          },
-        ],
-        verify:
-          '打开该项目根目录下的 .claude/skills/ 或 .cursor/skills/，已分配的 Skill 已经出现；若开启了自动托管，项目 .gitignore 末尾会自动写入 `# >>> SkillsMan Managed >>>` 区块并列出托管路径。',
-        advancedNote: {
-          title: '进阶原理解析：全局技能会不会自动塞进项目目录？',
-          bullets: [
-            '不会！全局级只部署到每个 Agent 的「用户级目录」，项目级目录完全由项目自己的「绑定工作流」「项目直配 Skills」与「单 Agent 例外覆写」决定，边界非常干净。',
-            '部署模式存在三级优先级：项目内「单 Agent 例外覆写」 > 「项目部署模式覆写」 > 「Agent 默认模式」。',
-          ],
-        },
-        relatedRoles: ['role-team'],
-      },
-      {
-        id: 'case-4',
-        badge: '案例 4 · 效率倍增',
-        title: '把多个 Skills 编排成工作流套件，在托盘 1 秒切换',
-        duration: '约 3 分钟',
-        scenario: '做一个完整功能常要经历“规划 → 编码 → 测试 → 审查”四步，每次手动逐个勾选十几个 Skill 太麻烦。',
-        goal: '创建或使用多阶段工作流套件，绑定到全局或项目，并利用指引生成与 Windows 托盘菜单快速切换工作模式。',
-        steps: [
-          {
-            title: '进入工作流页面并编排阶段',
-            detail:
-              '点击左侧「工作流」，可以看到系统自带的「全栈标准开发流」（含规划设计、编码实现、测试验证、审查交付四个阶段），也可以点「新建工作流」。在每个阶段点「+ 添加 Skill 到此阶段」，并用上下箭头调整阶段顺序。',
-            uiPath: '左侧导航 → 工作流',
-            targetTab: 'workflows',
-            targetLabel: '打开工作流套件',
-          },
-          {
-            title: '按需开启“导出工作流编排指引 SKILL.md”',
-            detail:
-              '打开「导出工作流编排指引 SKILL.md」开关并点击「保存工作流」。开启后，SkillsMan 在部署这个工作流时会自动额外生成一个名为 `workflow-<slug>` 的总控 Skill，告诉 AI 应该按哪几个阶段顺序依次调用这些技能。',
-            uiPath: '工作流 → 导出工作流编排指引 SKILL.md → 保存工作流',
-          },
-          {
-            title: '在页面、总览或系统托盘一键开关整套工作流',
-            detail:
-              '在工作流页面底部的「快速绑定分配」可一键绑定到「全局级生效」「单 Agent 用户级」或「项目级」；绑定到全局的套件，后续无需打开主窗口，直接右键 Windows 右下角系统托盘的 SkillsMan 图标 →「快速切换全局工作流」，勾选即可秒级切换！',
-            uiPath: '工作流快速绑定 / 总览快速开关 / 系统托盘菜单',
-          },
-        ],
-        verify:
-          '打开「总览」的「全局工作流快速开关」或右键托盘菜单，工作流勾选状态与实际部署目录实时保持同步；若开启了导出的编排指引，Agent 目录里还会多出一个 `workflow-<slug>` 目录。',
-        advancedNote: {
-          title: '进阶原理解析：如果工作流指引不希望某个 Agent 收到怎么办？',
-          bullets: [
-            '工作流指引生成需要双方同时允许：工作流本身的「导出工作流编排指引」开启，且目标 Agent（「Agent 配置」→ 允许工作流指引文件）或目标项目（「项目管理」→ 允许导出工作流指引文件）也开启。',
-            '关闭其中任意一方的开关，就只会部署阶段里的真实 Skills，不会生成总控指引文件。',
-          ],
-        },
-        relatedRoles: ['role-solo', 'role-team'],
-      },
-      {
-        id: 'case-5',
-        badge: '案例 5 · 精细掌控',
-        title: '用「分配矩阵」单独屏蔽某个 Agent，并用「生效链路」排错',
-        duration: '约 2 分钟',
-        scenario: '你开启了一个全局 Skill，但唯独不想让 OpenAI Codex 或某个项目里的 Copilot 看到它；或者忘了某条 Skill 到底部署去了哪里。',
-        goal: '熟练使用全局/用户/项目三视角矩阵进行「屏蔽 (Mute)」与「直配」，并用 Skill 抽屉的「生效链路 (Trace)」一眼定位所有磁盘路径。',
-        steps: [
-          {
-            title: '在分配矩阵切换作用域并单独屏蔽例外',
-            detail:
-              '打开「分配矩阵」，在顶部切换「全局级 / 用户级 / 项目级」。对于已通过全局继承过来的 Skill，直接点击某个 Agent 格子里蓝色的「全局」徽章，它会立刻变成橙色的「屏蔽」——只对这一个 Agent 关闭，其他 Agent 依然正常生效。',
-            uiPath: '左侧导航 → 分配矩阵 → 点击绿色/蓝色单元格',
-            targetTab: 'matrix',
-            targetLabel: '去分配矩阵体验',
-          },
-          {
-            title: '在用户级或项目级给单个 Agent“开小灶”',
-            detail:
-              '切换到「用户级」或「项目级」视图，在原本「未分配」的灰格子里点击一下，即可为该 Agent 单独「直配」一个技能；在矩阵左列点击任何 Skill 名称，可随时拉出右侧详情抽屉。',
-            uiPath: '分配矩阵 → 切换用户级/项目级 → 点击单元格或行标题',
-          },
-          {
-            title: '用「生效链路 (Trace)」一眼查清来龙去脉',
-            detail:
-              '在任意 Skill 的右侧详情抽屉切换到「生效链路」页签，这里会按作用域列出该 Skill 当前在每个 Agent、每个项目下的真实磁盘路径（targetPath）、生效来源（global / workflow / direct / agent-override）、部署模式和同步状态。',
-            uiPath: '点击任意 Skill → 右侧抽屉 → 生效链路',
-            tip: '用快捷键 Ctrl+K 打开命令面板，输入 Skill 名称回车即可秒开它的详情抽屉！',
-          },
-        ],
-        verify:
-          '在「Agent 配置」展开对应 Agent 卡片，底部的「已屏蔽的全局项」也会列出刚才被静音的条目（点小叉号也可随时解除）；「生效链路」里不再部署到被屏蔽的磁盘路径。',
-        advancedNote: {
-          title: '进阶原理解析：全局静音与直配叠加时谁赢？',
-          bullets: [
-            '在用户级规则中：Agent 自己的「直配 (UserSkillIDs)」优先级高于「全局屏蔽 (GlobalMutedSkillIDs)」。也就是说即使它在全局被静音，只要你在用户级给它点了直配，它仍会生效。',
-            '在项目级规则中：项目内「单 Agent 例外追加 (ExtraSkillIDs)」优先级高于「项目排除」和「单 Agent 屏蔽」。',
-          ],
-        },
-        relatedRoles: ['role-team', 'role-migrate'],
-      },
-      {
-        id: 'case-6',
-        badge: '案例 6 · 稳健运维',
-        title: '冲突安全修复、国内代理镜像配置与 U 盘绿色便携模式',
-        duration: '约 3 分钟',
-        scenario: '同步时遇到目标目录已有老文件冲突，或者拉取 GitHub 仓库超时，亦或想把整套 Skills 带去另一台 Windows 电脑。',
-        goal: '学会无损处理冲突与副本漂移、配好网络代理/镜像，并掌握绿色便携模式的开启方式。',
-        steps: [
-          {
-            title: '无损处理「状态与冲突处理」警告',
-            detail:
-              '当「总览」导航图标出现红色角标时，表示目标路径存在 SkillsMan 未纳管的文件（conflict）或 Copy 副本被外部改动（drift）。SkillsMan 绝不会静默覆盖你的文件，而是停下来给你 3 个安全选项：「收编入库」（保留那份目录为新 Skill）、「备份后覆盖」（先挪到 backups/ 备份再同步）或对漂移副本点「强制覆盖同步」。',
-            uiPath: '左侧导航 → 总览 → 状态与冲突处理',
-            targetTab: 'dashboard',
-            targetLabel: '去总览查看健康状态',
-          },
-          {
-            title: '配置网络代理、GitHub 加速镜像或 Token',
-            detail:
-              '如果在线市场或 Git 仓库拉取失败，打开「设置 → 网络、代理与 GitHub」：填入本机代理地址（如 http://127.0.0.1:7890），或填入 GitHub 加速镜像前缀（如 https://gh-proxy.com/），拉取私有仓库还可填入 GitHub Personal Access Token，点「保存设置」立即生效。',
-            uiPath: '左侧导航 → 设置 → 网络、代理与 GitHub',
-            targetTab: 'settings',
-            targetLabel: '打开设置页面',
-          },
-          {
-            title: '开启 U 盘“绿色便携模式”与开机托盘驻留',
-            detail:
-              '想把全部配置和中央库随身带走？只需在 SkillsMan.exe 同级目录新建一个名为 `portable` 的空文件（无后缀）或建立 `data` 文件夹，重启后顶栏会出现「便携模式」徽章，所有数据将保存在同级 `data/` 目录。平时还可以在设置开启「关闭窗口时隐藏到系统托盘」与「开机静默自启」。',
-            uiPath: 'SkillsMan.exe 同级目录 / 设置 → 系统托盘与后台行为',
-          },
-        ],
-        verify:
-          '处理完所有异常后，「总览」的「状态与冲突处理」会显示绿色对勾“所有软链接、复制副本与工作流编排状态健康”；开启便携模式后窗口标题栏左侧会亮起「便携模式」蓝色徽章。',
-        advancedNote: {
-          title: '进阶原理解析：中央库根目录的 4 个核心子目录',
-          bullets: [
-            'store/：所有纳管 Skill 的唯一正本文件夹（按 slug 命名）。',
-            'repos/：克隆缓存的 Git 仓库源，用于快速检查上游 SHA 更新。',
-            'guides/：工作流开启导出指引时自动生成的 workflow-<slug>/SKILL.md。',
-            'backups/：在解决冲突点击「备份后覆盖」时自动转存的时间戳备份目录，随时可找回。',
-          ],
-        },
-        relatedRoles: ['role-migrate'],
-      },
-    ],
-    roles: [
-      {
-        id: 'role-solo',
-        badge: '场景路线 1 · 最常见',
-        title: '单人日常开发',
-        subtitle: '我平时只用 1~2 个 AI 工具写代码，只想快速变强',
-        persona: '适合个人开发者、独立创作者或 AI 编程初学者。',
-        outcome: '3 分钟内从市场下载技能、用自定义 Skill 沉淀高频提示词，并在托盘随时切换工作流。',
-        recommendedCaseIds: ['case-1', 'case-2', 'case-4'],
-        checklist: [
-          { label: '1. 在「Agent 配置」确认常用的 AI 工具已开启', caseId: 'case-1', targetTab: 'agents' },
-          { label: '2. 去「仓库与市场」安装 1~2 个常用 Skill 并点亮全局开关', caseId: 'case-1', targetTab: 'repos' },
-          { label: '3. 在「Skills 库」新建一个自己专属的习惯约束 Skill', caseId: 'case-2', targetTab: 'library' },
-          { label: '4. 把常用技能放进「全栈标准开发流」，用托盘随时开关', caseId: 'case-4', targetTab: 'workflows' },
-        ],
-      },
-      {
-        id: 'role-team',
-        badge: '场景路线 2 · 多仓库推荐',
-        title: '多项目 / 团队协作',
-        subtitle: '手头多个前后端项目，需要按项目隔离或随 Git 共享技能',
-        persona: '适合同时负责多个项目、或需要把项目 AI 规范共享给团队的开发者。',
-        outcome: '做到项目之间技能互不串台，且灵活切换“不污染 Git 的个人隔离”或“Copy 模式随仓提交”。',
-        recommendedCaseIds: ['case-3', 'case-4', 'case-5'],
-        checklist: [
-          { label: '1. 在「项目管理」批量扫描并导入你的代码仓库', caseId: 'case-3', targetTab: 'projects' },
-          { label: '2. 为不同项目勾选专属「绑定工作流」与「项目直配 Skills」', caseId: 'case-3', targetTab: 'projects' },
-          { label: '3. 个人项目开启自动维护 .gitignore；团队共享切换为 Copy 模式', caseId: 'case-3', targetTab: 'projects' },
-          { label: '4. 用「分配矩阵」项目级视图微调个别 Agent 的屏蔽或追加', caseId: 'case-5', targetTab: 'matrix' },
-        ],
-      },
-      {
-        id: 'role-migrate',
-        badge: '场景路线 3 · 老用户迁移',
-        title: '已有老技能迁移与接管',
-        subtitle: '电脑里之前东一个西一个放了不少 SKILL.md，想统一管起来',
-        persona: '适合此前已经手动折腾过 Cursor、Claude Code、Codex、Trae 等工具技能的用户。',
-        outcome: '零损失把散落各处的技能全部收编进中央库，妥善解决重名冲突并支持 U 盘便携备份。',
-        recommendedCaseIds: ['case-2', 'case-5', 'case-6'],
-        checklist: [
-          { label: '1. 在「Skills 库」点「扫描收编本机 Skills」一键接管已有目录', caseId: 'case-2', targetTab: 'library' },
-          { label: '2. 若有重名提示，在「总览」通过「收编入库」或「备份后覆盖」无损化解', caseId: 'case-6', targetTab: 'dashboard' },
-          { label: '3. 打开任意 Skill 抽屉的「生效链路」，核对各工具磁盘指向', caseId: 'case-5', targetTab: 'library' },
-          { label: '4. 如需跨设备迁移，在 exe 同级建 portable 文件启用绿色便携模式', caseId: 'case-6', targetTab: 'settings' },
-        ],
-      },
-    ],
-    roleGoCaseBtn: '查看对应案例详解',
-    templatesTitle: '拿来就用：3 份高质量 SKILL.md 实用模板',
-    templatesSubtitle: '不知道怎么写你的第一个 Skill？直接复制下面的模板，去「Skills 库 → 新建 Skill」粘贴修改即可。',
+    searchPlaceholder: '搜索章节、功能或排障关键词...',
+    clearSearch: '清空搜索',
+    noSearchMatches: '没有找到匹配的内容，试试搜索「收编」「项目」「工作流」或「代理」。',
+    searchResultsTitle: '匹配章节',
+    searchBackBtn: '返回搜索结果',
+    searchActiveBanner: '当前筛选词',
+    prevChapterLabel: '上一章',
+    nextChapterLabel: '下一章',
+    tocSelectLabel: '切换章节',
+    openPageBtn: '打开此页面',
+    expandDetails: '展开详情',
+    collapseDetails: '收起',
     copyBtn: '复制模板',
     copiedText: '已复制',
-    stepJumpPrefix: '直达操作：',
-    verifyLabel: '怎么知道我做对了？',
-    doneCheckboxLabel: '我已跟着练完这一步',
-    doneBadge: '已掌握',
+    tipPrefix: '小贴士：',
+    scopeWhenPrefix: '何时使用：',
+    themeSystem: '跟随系统',
+    themeLight: '浅色',
+    themeDark: '深色',
   },
-  features: {
-    tocModulesTitle: '8 大页面功能说明',
-    tocMechanismsTitle: '核心机制与速查表',
-    tocAgentsTitle: '11 个内置 Agent 路径表',
-    modulesTitle: '界面功能完整参考（8 大功能页面）',
-    modulesSubtitle: '逐页拆解每一个面板、按钮、开关与快捷键的实际作用。',
-    openPageBtn: '打开此页面',
-    tipsLabel: '使用提示',
-    modules: [
-      {
-        id: 'mod-dashboard',
-        navTab: 'dashboard',
-        badge: '1 · 指挥中心',
-        title: '总览 (Overview)',
-        summary: '启动默认首页，集中展示系统健康状况、全局快捷工作流开关与上游仓库更新状态。',
-        controls: [
-          { name: '健康检查 / 立即同步全部', desc: '顶部主按钮。健康检查扫描所有已追踪部署的状态；立即同步全部根据三层规则全量对齐磁盘文件。' },
-          { name: 'KPI 统计卡片（4 张）', desc: '分别显示已入库 Skills、已启用 / 总 Agents、托管项目数、工作流套件数，点击卡片可直达对应管理页。' },
-          { name: '全局工作流快速开关', desc: '不用进入工作流页面，直接在此一键开关某个全局工作流并自动同步到所有已启用 Agent。' },
-          { name: '状态与冲突处理面板', desc: '发现 conflict（目标已有未纳管目录）、drift（Copy 副本被本地改动）、broken-junction（联接失效）或 missing-target（目录丢失）时，提供「收编入库」「备份后覆盖」「强制覆盖同步」安全处置按钮。' },
-          { name: '仓库更新动态 & 检查全部更新', desc: '对比本地缓存仓库与远程 Git HEAD 提交，有新提交时高亮「有上游更新」徽章。' },
-        ],
-        tips: [
-          '正常健康状态下会显示绿色“暂无冲突或漂移”；左侧导航栏红色数字角标即当前待处理健康问题数。',
-        ],
-      },
-      {
-        id: 'mod-matrix',
-        navTab: 'matrix',
-        badge: '2 · 核心调度表',
-        title: '分配矩阵 (Assignment Matrix)',
-        summary: '以“工作流 / Skill × Agent”二维矩阵直观查看并即时切换全局级、用户级与项目级的生效状态。',
-        controls: [
-          { name: '作用域切换（全局级 / 用户级 / 项目级）', desc: '切换查看层级。项目级会自动出现当前选择项目的下拉框。' },
-          { name: '条目筛选与搜索', desc: '支持按「全部条目 / 仅 Skills / 仅工作流」过滤，或按名称/slug 关键字即时检索。' },
-          { name: '左列「全局 / 项目」总开关', desc: '全局视图下点击即切换该 Skill/工作流是否全局启用；项目视图下点击即切换是否对整个项目启用。' },
-          { name: 'Agent 交叉单元格', desc: '在全局视图点击可单独「屏蔽/取消屏蔽」该 Agent；在用户级或项目级点击未分配格子可直接设为「直配」，点击继承格子可设为「屏蔽」。' },
-          { name: '点击条目名称', desc: '若该行是 Skill，点击名称直接滑出右侧详情抽屉（预览 / 编辑 / 查看生效链路）。' },
-        ],
-        tips: [
-          '工作流排在矩阵最前面并带彩色标识点，Skill 排在下方，方便一眼区分套件与单个技能。',
-        ],
-      },
-      {
-        id: 'mod-library',
-        navTab: 'library',
-        badge: '3 · 中央仓库',
-        title: 'Skills 库与右侧详情抽屉',
-        summary: '管理中央库中的所有 Skill 正本，支持在线创作、本地导入、旧技能收编、上游更新与链路追踪。',
-        controls: [
-          { name: '扫描收编本机 Skills', desc: '自动扫描所有已配置 Agent 用户目录中未纳管且包含 SKILL.md 的目录（跳过以 . 开头的保护目录），勾选后自动复制到 store/ 并接管原 Agent 绑定。' },
-          { name: '导入文件夹 / 导入 ZIP', desc: '通过 Windows 原生选择器导入任意包含 SKILL.md 的本地目录或 .zip 压缩包（支持包内单层嵌套文件夹自动识别）。' },
-          { name: '新建 Skill', desc: '填写名称、标签、描述、作者和 Markdown 正文，自动生成安全 slug 与标准 YAML Frontmatter。' },
-          { name: '来源筛选（All / Local / Git / Market / Adopted）', desc: '快速筛选自建、Git 仓库安装、市场下载或本机收编的 Skill。' },
-          { name: '右侧详情抽屉（预览 / 编辑 / 生效链路）', desc: '点击任意卡片滑出：支持 Markdown 实时渲染、字段与正文在线编辑并「保存并同步」、有上游更新时显示「立即更新」、一键打开所在文件夹或外部编辑器（默认探测 VS Code）。' },
-        ],
-        tips: [
-          '删除 Skill 时会同步清理所有全局/用户/项目分配记录及磁盘上的托管联接与副本，不会误删非托管文件。',
-        ],
-      },
-      {
-        id: 'mod-workflows',
-        navTab: 'workflows',
-        badge: '4 · 阶段套件',
-        title: '工作流套件 (Workflow Stacks)',
-        summary: '将多个 Skills 按有序执行阶段打包成套件，支持导出编排指引文件与一键跨作用域绑定。',
-        controls: [
-          { name: '新建 / 保存 / 删除工作流', desc: '创建新工作流（默认带 Plan / Build / Verify 三阶段）或修改内置工作流的名称、描述与标识颜色。' },
-          { name: '阶段编排（上下移动 / 增删阶段 / 添加 Skill）', desc: '按顺序组织多个阶段，每个阶段可自由挂载或移除任意库内 Skill。' },
-          { name: '导出工作流编排指引 SKILL.md', desc: '开启后，部署工作流时会在 guides/workflow-<slug>/ 自动生成阶段执行顺序说明文件并同步部署（需 Agent/项目也允许）。' },
-          { name: '快速绑定分配面板', desc: '在编辑器下方直接勾选绑定至「全局级生效」「单 Agent 用户级」或「项目级」，勾选即刻保存并同步。' },
-        ],
-        tips: [
-          '一个 Skill 可以同时属于多个阶段或多个工作流，部署器会自动去重，不会重复建多个目录。',
-        ],
-      },
-      {
-        id: 'mod-projects',
-        navTab: 'projects',
-        badge: '5 · 仓库隔离',
-        title: '项目管理 (Projects)',
-        summary: '为每个本地代码仓库独立配置启用的 Agents、工作流、直配 Skills、部署模式与 Git 忽略规则。',
-        controls: [
-          { name: '添加项目 / 批量扫描工作区', desc: '支持添加单个项目目录，或扫描一个工作区父目录批量发现 Git / Go / Node / Rust / Python 项目（默认跳过 node_modules 等缓存目录，最多扫描 3 层）。' },
-          { name: '项目启用的 Agents', desc: '决定同步该项目时只往哪些 AI 工具的项目相对目录写入文件（如 .claude/skills、.cursor/skills）。' },
-          { name: '绑定工作流 & 项目直配 Skills', desc: '只针对当前项目生效；右键直配 Skill 标签可快捷打开详情抽屉。' },
-          { name: '部署模式覆写（跟随 Agent / Junction / Copy）', desc: '在项目层面统一切换 Junction 零拷贝联接或真实文件复制模式。' },
-          { name: '自动维护 .gitignore 托管区块', desc: '原子更新项目 .gitignore 中 `# >>> SkillsMan Managed >>>` 区块，自动忽略 SkillsMan 托管路径；关闭后会自动清理该区块而不动其他内容。' },
-          { name: '单 Agent 例外覆写', desc: '在同一个项目内，为特定 Agent 单独覆写部署模式或追加 Extra Skills。' },
-        ],
-        tips: [
-          '点击「移除项目托管」时会先清理该项目内由 SkillsMan 管理的联接/副本和 .gitignore 托管块，保持项目干干净净。',
-        ],
-      },
-      {
-        id: 'mod-repos',
-        navTab: 'repos',
-        badge: '6 · 上游生态',
-        title: '仓库与市场 (Repos & Market)',
-        summary: '集成 Git 仓库源管理（单仓与 Monorepo 多技能自动发现）与在线 Registry 检索下载。',
-        controls: [
-          { name: '添加并扫描 Git 仓库源', desc: '支持输入 GitHub 简写（如 owner/repo）或完整 Git HTTPS/SSH URL 及可选分支，自动克隆并递归扫描全部 SKILL.md 子目录。' },
-          { name: '拉取并扫描 / 检查全部更新 / 安装选中或全部', desc: '支持一键检测所有已缓存仓库的新提交，支持从 Monorepo 中勾选取需要的几个 Skill 入库，已入库项显示「已入库」徽章。' },
-          { name: '在线市场 (skills.sh) 检索', desc: '内置 skills.sh 搜索接口，输入关键词即可查看描述、作者、安装量与标签，点击「下载入库」自动拉取源仓对应子目录。' },
-          { name: '添加自定义 JSON 源', desc: '支持添加符合标准 JSON 数组的团队内部或第三方 Skill 市场 URL（支持 `{query}` 关键词占位符）。' },
-        ],
-        tips: [
-          '在设置中配置了 HTTP 代理或 GitHub 加速镜像前缀后，Git 克隆与在线市场检索都会自动走对应配置。',
-        ],
-      },
-      {
-        id: 'mod-agents',
-        navTab: 'agents',
-        badge: '7 · 工具适配',
-        title: 'Agent 配置 (Agents)',
-        summary: '管理 11 个内置 AI Agent 与无限自定义 Agent 的路径、启用开关、默认部署模式与全局屏蔽项。',
-        controls: [
-          { name: '重新扫描本机 Agent', desc: '重新探测电脑上新安装的 AI 工具配置目录，并自动启用新发现的 Agent。' },
-          { name: '新增自定义 Agent', desc: '为任何尚未内置的工具（如 Roo Code 或公司内部 CLI）自定义名称、用户级目录、项目级相对目录与默认部署模式。' },
-          { name: '展开卡片配置详情', desc: '支持修改 `~` 或 `%USERPROFILE%` / `%APPDATA%` 路径模板、默认部署模式（Junction / Copy）、「允许工作流指引文件」开关及查看/解除「已屏蔽的全局项」。' },
-        ],
-        tips: [
-          '内置 Agent 不可删除但可随时关闭右侧总开关；只有自定义 Agent 支持删除。',
-        ],
-      },
-      {
-        id: 'mod-settings',
-        navTab: 'settings',
-        badge: '8 · 偏好与驻留',
-        title: '设置 (Settings)',
-        summary: '控制应用外观、中央库位置、绿色便携模式、网络代理、外部编辑器及系统托盘自启行为。',
-        controls: [
-          { name: '外观与语言', desc: '切换跟随系统 / 浅色 / 深色主题，跟随 Windows DWM 强调色，以及简体中文 / English 双语切换（系统托盘菜单同步切换）。' },
-          { name: '中央库与便携模式', desc: '查看当前激活的数据根目录并一键在资源管理器打开；标准模式下支持选择自定义中央库目录。' },
-          { name: '网络、代理与 GitHub', desc: '配置 HTTP/SOCKS5 代理、GitHub 镜像前缀与私有仓库 Personal Access Token。' },
-          { name: '系统托盘与后台行为', desc: '配置关闭窗口隐藏到托盘、Windows 开机静默自启（`--minimized` 写入当前用户 Run 注册表）、后台定时检查仓库更新间隔（最低 15 分钟）以及外部编辑器命令。' },
-        ],
-        tips: [
-          '除开关类项点击即保存外，输入框修改（如代理、镜像、Token、编辑器命令）请记得点击右上角「保存设置」。',
-        ],
-      },
-    ],
-    agentsTitle: '内置 11 个 AI Agent 预设路径与探测规则',
-    agentsSubtitle: '以下是 SkillsMan 内置支持的全部 Agent 及其默认用户级、项目级技能目录映射：',
-    agentsHeaders: ['Agent 名称', '用户级 Skills 目录', '项目级相对目录', '默认模式', '本机探测依据'],
-    mechanismsTitle: '核心机制、格式规范与快捷键速查',
-    mechanismsSubtitle: '深入理解底层如何保障文件安全、无损同步与高效联动。',
-    mechanisms: [
-      {
-        id: 'mech-scope',
-        badge: '机制 1',
-        title: '三层作用域解析与屏蔽（Mute）优先级规则',
-        summary: 'SkillsMan 在内存解析器（Resolver）中严格按层级合并最终生效列表：',
-        paragraphs: [
-          '用户级与项目级彼此完全独立计算。全局配置只投递到每个已启用 Agent 的「用户级目录」，绝不会未经许可污染任何项目仓库目录。',
-        ],
-        bullets: [
-          '用户级生效公式：(全局 Skills/工作流 − Agent 全局屏蔽项) ∪ Agent 用户级直配 Skills/工作流。直配优先级高于全局屏蔽。',
-          '项目级生效公式：(项目直配 Skills ∪ 项目绑定工作流展开 − 项目排除 − 单 Agent 屏蔽) ∪ 单 Agent 例外追加。',
-          '多工作流或直配重复命中同一个 Skill 时，解析器自动合并来源标签（Sources）并只部署 1 份物理目标。',
-        ],
-      },
-      {
-        id: 'mech-deploy',
-        badge: '机制 2',
-        title: 'Junction 联接 vs Copy 复制 & 三级覆写优先级',
-        summary: '两种部署方式各自适用不同工作场景，并支持灵活的逐级覆写：',
-        paragraphs: [
-          '部署模式按「单项目内单 Agent 例外覆写 > 项目部署模式覆写 > Agent 默认部署模式」的顺序生效；若均未指定，默认使用 Windows Junction。',
-        ],
-        table: {
-          headers: ['对比维度', 'Junction（目录联接，默认）', 'Copy（真实文件复制）'],
-          rows: [
-            { cols: ['磁盘占用', '零额外复制，指向中央库同一份物理文件', '在目标目录生成独立副本'] },
-            { cols: ['编辑同步速度', '中央库改完瞬间在所有 AI 工具生效', '在抽屉保存或同步时按内容哈希对比更新'] },
-            { cols: ['Windows 权限要求', '无需管理员权限（通过原生 FSCTL 重解析点实现）', '普通用户目录写入权限'] },
-            { cols: ['是否适合提交 Git / Docker', '不建议（链接指向本机绝对路径）', '非常适合（真实文件可跨电脑与容器使用）'] },
-            { cols: ['外部修改保护', '直接读写同一份正本', '若目标被外部改过，下次同步触发 drift 保护不覆盖'] },
+  sandbox: {
+    badge: '安全练手沙盒',
+    title: '不想先动真实配置？生成一个练习用 Skill 跟着试',
+    descReady:
+      '点击右侧按钮会在中央库创建一个带「skillsman-tutorial-demo」标签的示例 Skill。它默认不会同步到任何 AI 工具目录，练完可一键清理。',
+    descExists:
+      '练习示例 Skill 已创建！你可以打开它的详情抽屉看一看，去「分配矩阵」点亮或关闭试试效果，练完随时一键删除。',
+    offlineHint:
+      '你当前正在离线网页版中阅读。在桌面端 SkillsMan 的「使用指南 → 三步用上第一个 Skill」一章中，可直接点击按钮生成或清理练习用示例 Skill。',
+    createBtn: '创建练习用示例 Skill',
+    openDrawerBtn: '预览 / 编辑示例',
+    goMatrixBtn: '去分配矩阵体验',
+    cleanupBtn: '清理练习 Skill',
+    createdToast: '已创建练习示例 Skill，跟着下面步骤试试吧！',
+    cleanedToast: '已清理练习示例 Skill（未影响任何真实配置）',
+  },
+  groups: [
+    {
+      id: 'start',
+      label: '新手入门',
+      chapters: ['welcome', 'quickstart', 'scopes'],
+    },
+    {
+      id: 'guides',
+      label: '常用场景',
+      chapters: ['create-adopt', 'projects', 'workflows', 'troubleshoot'],
+    },
+    {
+      id: 'reference',
+      label: '参考手册',
+      chapters: ['ui-reference', 'agents-table', 'mechanisms'],
+    },
+  ],
+  chapters: [
+    {
+      id: 'welcome',
+      group: 'start',
+      navTitle: '一分钟认识 SkillsMan',
+      eyebrow: '新手入门 · 第 1 章',
+      title: '一分钟认识 SkillsMan',
+      lead: '把你给 AI 写的规范和提示词集中放进一个地方，需要哪个工具用、哪个项目用，点一下开关就自动同步过去。',
+      readTime: '约 1 分钟',
+      blocks: [
+        {
+          kind: 'flow',
+          title: '工作方式只需三步',
+          nodes: [
+            {
+              step: '01',
+              title: '放进中央库',
+              desc: '从市场下载、新建，或把电脑里原有的 Skill 统一收进来。',
+            },
+            {
+              step: '02',
+              title: '勾选生效范围',
+              desc: '决定它是所有工具通用，还是只给某个工具或某个项目。',
+            },
+            {
+              step: '03',
+              title: 'AI 自动用上',
+              desc: 'Cursor、Claude Code 等工具无需重启配置，直接读到最新内容。',
+            },
           ],
         },
+        {
+          kind: 'concepts',
+          title: '先记住这两个大白话概念',
+          items: [
+            {
+              label: '概念 1',
+              title: 'Skill 就像发给 AI 的《岗位说明书》',
+              analogy: '一次写好，长期复用',
+              desc: '它就是一个普通文件夹，核心是一份 SKILL.md 说明文档。以前你在每个聊天里反复复制“按这个格式写提交说明”，现在保存成 Skill，AI 工具就会主动照着执行。',
+            },
+            {
+              label: '概念 2',
+              title: '中央库：先“入库”，再“分配”',
+              analogy: '就像你家的总书架，只放一份正本',
+              desc: '下载或新建 Skill 后，文件先安全存放在 SkillsMan 中央库里，不会贸然塞满各个 AI 工具目录。只有当你勾选分配时，它才会出现在对应工具中。',
+            },
+          ],
+        },
+        {
+          kind: 'goals',
+          title: '你现在想先做什么？',
+          items: [
+            {
+              title: '第一次使用，装个现成 Skill 试试',
+              desc: '从在线市场或官方仓库选一个热门技能，让所有 AI 工具用上。',
+              targetChapter: 'quickstart',
+              actionLabel: '看 3 步上手教程',
+            },
+            {
+              title: '电脑里已有旧 Skill，想统一收编',
+              desc: '把之前散落在 Cursor、Claude 目录里的技能一键接管起来。',
+              targetChapter: 'create-adopt',
+              actionLabel: '看收编与自建',
+            },
+            {
+              title: '多个项目互不串台，或共享给团队',
+              desc: '前端、后端项目各配各的规范，还能干净控制 Git 提交。',
+              targetChapter: 'projects',
+              actionLabel: '看项目隔离方案',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'quickstart',
+      group: 'start',
+      navTitle: '三步用上第一个 Skill',
+      eyebrow: '新手入门 · 第 2 章',
+      title: '三步用上第一个 Skill',
+      lead: '跟着下面三步，几分钟就能把第一个技能同步到你电脑上的 AI 编程工具。',
+      readTime: '约 2 分钟',
+      blocks: [
+        { kind: 'sandbox' },
+        {
+          kind: 'steps',
+          title: '实操步骤',
+          items: [
+            {
+              title: '确认本机已启用的 AI 工具',
+              desc: '打开「Agent 配置」，你会看到电脑上已自动识别的工具（如 Cursor、Claude Code、Antigravity）。确认你平时用的工具右侧开关是开启状态；如果刚装了新工具，点一次「重新扫描本机 Agent」。',
+              uiPath: '左侧导航 → Agent 配置',
+              targetTab: 'agents',
+              targetLabel: '去 Agent 配置查看',
+            },
+            {
+              title: '从在线市场或仓库装入一个 Skill',
+              desc: '打开「仓库与市场」：在「在线市场 (skills.sh)」搜索关键词（如 commit、react、testing）并点「下载入库」；也可以切到「Git 仓库源」，对内置仓库点「拉取并扫描」，勾选需要的技能后点「安装选中」。',
+              uiPath: '左侧导航 → 仓库与市场',
+              targetTab: 'repos',
+              targetLabel: '打开仓库与市场',
+              tip: '如果拉取 GitHub 较慢，可先到「设置 → 网络、代理与 GitHub」填入代理地址或镜像前缀。',
+            },
+            {
+              title: '在「分配矩阵」点亮全局开关',
+              desc: '切换到「分配矩阵」，找到刚入库的 Skill 这一行，点击左侧「全局」开关使其高亮开启。系统会自动同步到所有已启用的 AI 工具目录。',
+              uiPath: '左侧导航 → 分配矩阵',
+              targetTab: 'matrix',
+              targetLabel: '去分配矩阵开启',
+            },
+          ],
+        },
+        {
+          kind: 'callout',
+          tone: 'success',
+          title: '怎么知道做对了？',
+          body: '左侧「全局」总开关会高亮为蓝色，分配矩阵里所有已启用 Agent 这一列都会变成绿色的「继承」状态。现在打开你平时用的 AI 编程工具，就能直接调用这个 Skill 了。',
+        },
+      ],
+    },
+    {
+      id: 'scopes',
+      group: 'start',
+      navTitle: '分发规则与状态速懂',
+      eyebrow: '新手入门 · 第 3 章',
+      title: '分发规则与状态速懂',
+      lead: '搞清楚 SkillsMan 的三个生效范围，以及「分配矩阵」里几种颜色标签的含义，就不会选错开关。',
+      readTime: '约 2 分钟',
+      headerAction: {
+        label: '打开分配矩阵',
+        targetTab: 'matrix',
       },
-      {
-        id: 'mech-skillmd',
-        badge: '机制 3',
-        title: 'SKILL.md 标准格式与工作流指引生成格式',
-        summary: '解析器识别文件夹内大小写不敏感的 SKILL.md（跳过 .git 和 node_modules），支持 YAML Frontmatter。',
-        paragraphs: [
-          '如果 SKILL.md 省略了 `name` 或 `description`，SkillsMan 会自动回退读取一级 `# 标题`（或文件夹名）与正文首段作为简介；多行描述支持 YAML `|` 或 `>` 语法，`tags`/`keywords` 支持行内数组与短横线列表。',
-        ],
-        codeBlock: {
-          label: '标准 SKILL.md 结构示例',
-          code: `---
+      blocks: [
+        {
+          kind: 'scope-explorer',
+          title: 'Skill 是如何从中央库流向 AI 工具的？',
+          subtitle: '点击下方任意一层，查看它管什么、什么时候用它。',
+          layers: [
+            {
+              id: 'store',
+              badge: '0 · 唯一正本',
+              title: '中央库',
+              pathHint: '~/.skillsman/store/<skill-slug>/',
+              meaning: '所有 Skill 正本的存放总部。市场下载、Git 拉取、本地收编或新建的技能都先进入这里。',
+              whenToUse: '想查看、修改正本内容，或清理不需要的技能时，去「Skills 库」。',
+              ruleSummary: '入库本身不会自动生效，还需要通过下面任意一层分配出去。',
+            },
+            {
+              id: 'global',
+              badge: '1 · 全局级',
+              title: '所有已启用工具一起生效',
+              pathHint: '自动同步到每个已启用 Agent 的用户目录',
+              meaning: '适合每天、任何项目都能用到的通用规范（如提交信息格式、通用代码整洁规则）。',
+              whenToUse: '想“开一次开关，Cursor、Claude Code、Antigravity 全都有”时选全局级。',
+              ruleSummary: '所有已启用的 Agent 都会自动继承；如某一个工具不想要，可单独点为「屏蔽」。',
+            },
+            {
+              id: 'user',
+              badge: '2 · 用户级',
+              title: '只给单个 AI 工具单独分配',
+              pathHint: '例如 ~/.claude/skills/ 或 ~/.cursor/skills/',
+              meaning: '只针对某一个 AI 工具做加减，完全不影响电脑上其他 AI 工具。',
+              whenToUse: '某个 Skill 只适合 Claude Code，或者想单独绕开某条全局屏蔽规则时使用。',
+              ruleSummary: '在用户级手动开启「直配」的优先级高于全局屏蔽。',
+            },
+            {
+              id: 'project',
+              badge: '3 · 项目级',
+              title: '只对指定代码仓库生效',
+              pathHint: '例如 <项目根目录>/.claude/skills/',
+              meaning: '把特定框架或团队规范只注入到某个本地仓库，切换到别的项目完全互不干扰。',
+              whenToUse: '手里同时维护多个不同技术栈的项目，或需要把规范提交到项目 Git 时强烈推荐。',
+              ruleSummary: '全局级技能不会自动塞进项目目录；项目目录完全由「项目管理」中的配置决定。',
+            },
+          ],
+        },
+        {
+          kind: 'legend',
+          title: '分配矩阵里的 5 种状态徽章',
+          subtitle: '在「分配矩阵」直接点击单元格或开关即可切换状态：',
+          items: [
+            {
+              id: 'global',
+              label: '全局 / 继承',
+              tone: 'success',
+              meaning: '来自全局开关或已绑定的工作流，当前 Agent 自动继承生效。',
+              clickAction: '点击单元格可将其单独切换为「屏蔽」。',
+            },
+            {
+              id: 'direct',
+              label: '直配',
+              tone: 'accent',
+              meaning: '你在用户级或项目级明确为这个 Agent 单独开启了此项。',
+              clickAction: '再次点击单元格可取消直配。',
+            },
+            {
+              id: 'muted',
+              label: '屏蔽',
+              tone: 'warning',
+              meaning: '虽然全局或项目开启了它，但你专门为当前 Agent 关掉了例外。',
+              clickAction: '再次点击单元格即可取消屏蔽、恢复继承。',
+            },
+            {
+              id: 'conflict',
+              label: '冲突',
+              tone: 'danger',
+              meaning: '目标目录里已存在非 SkillsMan 创建的旧文件，软件已主动暂停覆盖以保护你的文件。',
+              clickAction: '前往「总览 → 状态与冲突处理」选择收编或备份后覆盖。',
+            },
+            {
+              id: 'inactive',
+              label: '未分配',
+              tone: 'neutral',
+              meaning: '这个 Agent 当前没有启用此 Skill。',
+              clickAction: '在用户级或项目级点击一次即可设为「直配」。',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'create-adopt',
+      group: 'guides',
+      navTitle: '收编旧技能、自建与模板',
+      eyebrow: '常用场景 · 第 4 章',
+      title: '收编旧技能、自建与模板',
+      lead: '以前手动放在各个 AI 工具里的 Skill 可以一键收编进中央库；平时常用的一句话提示词，也能用下面模板 1 分钟做成新 Skill。',
+      readTime: '约 2 分钟',
+      headerAction: {
+        label: '打开 Skills 库',
+        targetTab: 'library',
+      },
+      blocks: [
+        {
+          kind: 'steps',
+          title: '收编与自建操作',
+          items: [
+            {
+              title: '一键扫描并收编本机已有 Skills',
+              desc: '打开「Skills 库」，点击右上角「扫描收编本机 Skills」。系统会自动扫出各个 Agent 用户目录里尚未纳管的 SKILL.md 文件夹，勾选需要收编的项目后点击「收编选中项」。',
+              uiPath: 'Skills 库 → 扫描收编本机 Skills',
+              targetTab: 'library',
+              targetLabel: '去 Skills 库扫描',
+              tip: '收编时会自动把原目录复制进中央库，同时保留该工具原有的绑定关系，不会让原有工具失灵；如果库里已有同名 Skill，会自动加后缀避免覆盖。',
+            },
+            {
+              title: '导入本地文件夹或 ZIP 压缩包',
+              desc: '如果同事发给你一个包含 SKILL.md 的文件夹或 .zip 压缩包，直接点「Skills 库」顶部的「导入文件夹」或「导入 ZIP」即可入库。',
+              uiPath: 'Skills 库 → 导入文件夹 / 导入 ZIP',
+            },
+            {
+              title: '新建 Skill 并在右侧抽屉随时编辑',
+              desc: '点击「新建 Skill」，填写名称、描述、标签和正文后保存，右侧详情抽屉会自动滑出。你可以切换「预览 / 编辑 / 生效链路」，修改正文后点「保存并同步」，或直接点按钮用 VS Code 打开编辑。',
+              uiPath: 'Skills 库 → 新建 Skill → 右侧抽屉',
+            },
+          ],
+        },
+        {
+          kind: 'templates',
+          title: '拿来就用的 SKILL.md 模板',
+          subtitle: '选中一份模板点击「复制模板」，去「Skills 库 → 新建 Skill」粘贴后按需微调即可。',
+        },
+      ],
+    },
+    {
+      id: 'projects',
+      group: 'guides',
+      navTitle: '多项目隔离与团队共享',
+      eyebrow: '常用场景 · 第 5 章',
+      title: '多项目隔离与团队共享',
+      lead: '不同代码仓库可以独立配备专属 Skills；个人开发可自动隐藏进 .gitignore，团队协作则可切换为真实文件复制随仓库提交。',
+      readTime: '约 3 分钟',
+      headerAction: {
+        label: '打开项目管理',
+        targetTab: 'projects',
+      },
+      blocks: [
+        {
+          kind: 'steps',
+          title: '为代码项目独立配 Skills',
+          items: [
+            {
+              title: '添加项目或批量扫描工作区',
+              desc: '打开「项目管理」：单个项目点「添加项目」选中仓库根目录；如果一个文件夹下有多个项目，点「批量扫描工作区」选父目录，勾选扫描出的仓库批量添加。',
+              uiPath: '左侧导航 → 项目管理',
+              targetTab: 'projects',
+              targetLabel: '去项目管理添加',
+            },
+            {
+              title: '勾选项目专属的 Agents 与 Skills',
+              desc: '在右侧面板勾选「项目启用的 Agents」，再按需点亮「绑定工作流」或「项目直配 Skills」。这里的配置只作用于当前选中的项目。',
+              uiPath: '项目管理 → 右侧详情面板',
+            },
+            {
+              title: '按个人隔离或团队共享选择同步方式',
+              desc: '个人开发不想把本地目录提交到团队 Git，保持默认模式并打开「自动维护 .gitignore 托管区块」；如果想随 Git 共享给同事或在容器内构建，把「部署模式覆写」改为「真实文件复制」，并关闭自动写 .gitignore。最后点「同步此项目」。',
+              uiPath: '项目管理 → 部署模式覆写 → 同步此项目',
+            },
+          ],
+        },
+        {
+          kind: 'table',
+          title: '部署模式怎么选：目录联接 vs 真实文件复制',
+          subtitle: '默认使用目录联接，无需管理员权限；只有在需要跨电脑或提交 Git 时才切到真实文件复制。',
+          headers: ['对比项', '目录联接（默认）', '真实文件复制'],
+          rows: [
+            ['适用场景', '本机日常开发、个人项目隔离', '需要提交进 Git 仓库共享给团队，或放入 Docker 构建'],
+            ['修改后同步', '中央库一改，所有联接的 AI 工具瞬间同步', '保存或点击同步时按内容对比自动更新副本'],
+            ['磁盘与修改', '零额外空间占用，直接读写正本', '生成独立文件；若副本被外部修改，会触发漂移提醒不乱覆盖'],
+          ],
+        },
+        {
+          kind: 'callout',
+          tone: 'info',
+          title: '快捷查看技巧',
+          body: '在「项目管理」中右键点击任意「项目直配 Skills」标签，可以直接弹出该 Skill 的预览与编辑抽屉。',
+        },
+      ],
+    },
+    {
+      id: 'workflows',
+      group: 'guides',
+      navTitle: '工作流套件与托盘速切',
+      eyebrow: '常用场景 · 第 6 章',
+      title: '工作流套件与托盘速切',
+      lead: '把“规划 → 编码 → 测试 → 审查”常用的十几个 Skill 打包成一个工作流套件，平时在系统托盘右键就能 1 秒整套切换。',
+      readTime: '约 2 分钟',
+      headerAction: {
+        label: '打开工作流套件',
+        targetTab: 'workflows',
+      },
+      blocks: [
+        {
+          kind: 'steps',
+          title: '创建并快速切换工作流',
+          items: [
+            {
+              title: '按阶段编排你的技能套件',
+              desc: '打开「工作流」，可以直接使用自带的「全栈标准开发流」，或点击「新建工作流」。在各个阶段里点「+ 添加 Skill 到此阶段」，并用箭头调整阶段顺序。',
+              uiPath: '左侧导航 → 工作流',
+              targetTab: 'workflows',
+              targetLabel: '打开工作流',
+            },
+            {
+              title: '按需开启「导出工作流编排指引 SKILL.md」',
+              desc: '打开这个开关并点「保存工作流」后，部署时会自动额外生成一个 workflow-<slug> 总控技能，告诉 AI 按你编排的阶段顺序依次使用这些技能。',
+              uiPath: '工作流 → 导出工作流编排指引 SKILL.md',
+            },
+            {
+              title: '一键绑定或通过系统托盘秒级切换',
+              desc: '在编辑器底部「快速绑定分配」勾选绑定到「全局级生效」「单 Agent 用户级」或「项目级」。绑定到全局的工作流，后续无需打开主界面，直接右键 Windows 托盘里的 SkillsMan 图标 →「快速切换全局工作流」即可开关。',
+              uiPath: '工作流快速绑定 / 总览 / 系统托盘菜单',
+              targetTab: 'dashboard',
+              targetLabel: '去总览查看快捷开关',
+            },
+          ],
+        },
+        {
+          kind: 'details',
+          title: '补充说明：如何控制某个 Agent 是否接收工作流编排指引？',
+          bullets: [
+            '只有当工作流本身的「导出工作流编排指引」开启，且目标 Agent（Agent 配置 → 允许工作流指引文件）或目标项目（项目管理 → 允许导出工作流指引文件）也允许时，才会生成 workflow-<slug> 目录。',
+            '如果同一个 Skill 被放进多个阶段或同时启用了多个工作流，部署时会自动去重，只部署 1 份，不会重复。',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'troubleshoot',
+      group: 'guides',
+      navTitle: '精细屏蔽、冲突修复与便携模式',
+      eyebrow: '常用场景 · 第 7 章',
+      title: '精细屏蔽、冲突修复与便携模式',
+      lead: '汇总日常高频问题：如何只关掉某个工具的技能、遇到红色冲突怎么无损解决、网络拉取失败怎么配镜像，以及如何放进 U 盘随身带走。',
+      readTime: '约 3 分钟',
+      blocks: [
+        {
+          kind: 'topics',
+          items: [
+            {
+              id: 'topic-mute-trace',
+              title: '1. 只想对某一个 Agent 屏蔽全局 Skill，或排查到底部署到了哪里',
+              desc: '在「分配矩阵」的全局视图中，直接点击某个 Agent 格子里绿色的「继承」标签，它就会变成橙色的「屏蔽」，仅对该工具关闭而不影响其他工具。',
+              targetTab: 'matrix',
+              targetLabel: '去分配矩阵操作',
+              tip: '随时按 Ctrl+K 搜任意 Skill 名称回车，打开右侧抽屉切到「生效链路」页签，能一眼看到它在每个工具、每个项目下的真实磁盘路径与状态。',
+            },
+            {
+              id: 'topic-conflicts',
+              title: '2. 「总览」出现红色数字角标或同步提示冲突 / 漂移怎么办',
+              desc: '当目标目录里原本就有手动建的同名文件夹（冲突），或文件复制副本在外部被改过（漂移）时，SkillsMan 会先停手保护文件，并在「总览 → 状态与冲突处理」提供安全选项：',
+              bullets: [
+                '想保留目标目录里的文件：点「收编入库」，把它作为独立 Skill 存进中央库。',
+                '想改用中央库正本：点「备份后覆盖」，原目录会先安全备份到 backups/ 再替换。',
+                '只是副本漂移或目录联接断裂：点「强制覆盖同步」即可恢复一致。',
+              ],
+              targetTab: 'dashboard',
+              targetLabel: '去总览查看健康状态',
+            },
+            {
+              id: 'topic-proxy',
+              title: '3. 在线市场搜索或 GitHub 拉取仓库超时失败',
+              desc: '打开「设置 → 网络、代理与 GitHub」，填入本地 HTTP / SOCKS5 代理（如 http://127.0.0.1:7890）或 GitHub 加速镜像前缀（如 https://gh-proxy.com/）。拉取私有仓库可填入 GitHub Token，修改后记得点右上角「保存设置」。',
+              targetTab: 'settings',
+              targetLabel: '打开设置页面',
+            },
+            {
+              id: 'topic-portable',
+              title: '4. 开启 U 盘“绿色便携模式”与后台托盘驻留',
+              desc: '想把整套配置和 Skill 库随身带到另一台 Windows 电脑？只需在 SkillsMan.exe 同级目录新建一个名为 portable 的空文件（无后缀），或直接新建一个 data 文件夹，重启后标题栏亮起「便携模式」徽章，所有数据就会保存在同级 data/ 目录。',
+              bullets: [
+                '在「设置 → 系统托盘与后台行为」可开启「关闭窗口时隐藏到系统托盘」与「开机静默自启」。',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'ui-reference',
+      group: 'reference',
+      navTitle: '8 大页面功能速查',
+      eyebrow: '参考手册 · 第 8 章',
+      title: '8 大页面功能速查',
+      lead: '按页面快速查阅每个功能区的作用；默认收起详细按钮说明，点开即看，搜索关键词时会自动展开匹配项。',
+      blocks: [
+        {
+          kind: 'modules',
+          items: [
+            {
+              id: 'mod-dashboard',
+              navTab: 'dashboard',
+              title: '1. 总览',
+              summary: '启动首页：查看全局数量统计、快捷开关全局工作流、处理冲突警告与检查仓库更新。',
+              controls: [
+                { name: '健康检查 / 立即同步全部', desc: '顶部主按钮，扫描联接与副本状态，或按三层规则全量对齐所有目标目录。' },
+                { name: 'KPI 统计卡片', desc: '展示已入库 Skills、已启用 Agents、托管项目与工作流数量，点击卡片直达对应页面。' },
+                { name: '全局工作流快速开关', desc: '无需进入工作流页，直接一键开关全局工作流并自动同步。' },
+                { name: '状态与冲突处理', desc: '出现「冲突 / 漂移 / 联接断裂 / 目标缺失」时，提供收编入库、备份后覆盖或强制同步按钮。' },
+                { name: '仓库更新动态', desc: '对比缓存仓库与远程最新提交，高亮提示「有上游更新」。' },
+              ],
+              tip: '导航栏「总览」上的红色数字角标表示当前待处理的健康异常数。',
+            },
+            {
+              id: 'mod-matrix',
+              navTab: 'matrix',
+              title: '2. 分配矩阵',
+              summary: '以“工作流 / Skill × Agent”网格视图直观切换全局级、用户级与项目级生效状态。',
+              controls: [
+                { name: '作用域切换', desc: '在全局级、用户级、项目级（附带项目下拉选择）之间切换视图。' },
+                { name: '筛选与搜索', desc: '按全部条目 / 仅 Skills / 仅工作流过滤，或按名称/slug 检索。' },
+                { name: '左列总开关', desc: '在全局视图切换全局启用；在项目视图切换整个项目启用。' },
+                { name: 'Agent 交叉单元格', desc: '全局视图点击可屏蔽/取消屏蔽单个 Agent；用户级与项目级点击可设为直配或屏蔽。' },
+                { name: '点击条目名称', desc: '若该行是 Skill，点击名称直接打开右侧详情抽屉。' },
+              ],
+              tip: '工作流排在表格最上方并带彩色圆点，方便一眼区分套件与单个技能。',
+            },
+            {
+              id: 'mod-library',
+              navTab: 'library',
+              title: '3. Skills 库与详情抽屉',
+              summary: '管理中央库中的所有 Skill 正本，支持收编、导入、新建、编辑与链路审计。',
+              controls: [
+                { name: '扫描收编本机 Skills', desc: '扫描所有已配置 Agent 用户目录中未纳管的 SKILL.md 文件夹并一键接管。' },
+                { name: '导入文件夹 / 导入 ZIP', desc: '导入本地包含 SKILL.md 的文件夹或 .zip 压缩包（自动识别包内单层嵌套目录）。' },
+                { name: '新建 Skill', desc: '可视化填写名称、标签、描述与正文，自动生成标准 YAML Frontmatter。' },
+                { name: '来源筛选', desc: '按「全部来源 / 本地自建 / Git 仓库 / 在线市场 / 本机收编」筛选，配合搜索框使用。' },
+                { name: '右侧详情抽屉', desc: '提供预览、编辑（保存并同步）、生效链路、可更新提醒及外部编辑器打开。' },
+              ],
+              tip: '删除 Skill 时会自动清理所有分配记录与托管目录，不会误删非托管文件。',
+            },
+            {
+              id: 'mod-workflows',
+              navTab: 'workflows',
+              title: '4. 工作流套件',
+              summary: '按有序阶段组织多个 Skills，可选导出编排指引并跨作用域快速绑定。',
+              controls: [
+                { name: '新建 / 保存 / 删除工作流', desc: '管理工作流名称、描述、标识颜色与阶段列表。' },
+                { name: '阶段编排', desc: '增删阶段、上下调整阶段顺序，并在各阶段添加或移除任意库内 Skill。' },
+                { name: '导出工作流编排指引 SKILL.md', desc: '开启后部署时自动生成 workflow-<slug>/SKILL.md（需目标 Agent/项目同时允许）。' },
+                { name: '快速绑定分配', desc: '在底部分别勾选绑定到全局级、单 Agent 用户级或项目级，勾选即刻同步。' },
+              ],
+              tip: '同一 Skill 出现在多个阶段或工作流时，部署器会自动去重，只部署 1 份。',
+            },
+            {
+              id: 'mod-projects',
+              navTab: 'projects',
+              title: '5. 项目管理',
+              summary: '按代码仓库独立配置启用 Agents、绑定工作流、直配 Skills、部署模式与 .gitignore。',
+              controls: [
+                { name: '添加项目 / 批量扫描工作区', desc: '添加单个仓库目录，或扫描父目录最多 2 层子目录自动发现 Git/Node/Go/Rust/Python 项目。' },
+                { name: '项目启用的 Agents', desc: '控制同步该项目时只写入哪些工具的项目相对目录。' },
+                { name: '绑定工作流 & 项目直配 Skills', desc: '仅对该项目生效；右键直配 Skill 标签可快捷弹出详情抽屉。' },
+                { name: '部署模式覆写', desc: '按项目切换跟随 Agent 默认 / 目录联接 / 真实文件复制。' },
+                { name: '自动维护 .gitignore 托管区块', desc: '原子维护 # >>> SkillsMan Managed >>> 区块，关闭时自动清理该区块。' },
+                { name: '单 Agent 例外覆写', desc: '在单项目内为特定 Agent 单独覆写部署模式或额外分配 Skills。' },
+              ],
+              tip: '「移除项目托管」会先清理该项目内的托管目录和 .gitignore 区块。',
+            },
+            {
+              id: 'mod-repos',
+              navTab: 'repos',
+              title: '6. 仓库与市场',
+              summary: '管理 Git/GitHub Skill 仓库（支持单仓与 Monorepo 多技能扫描）及在线市场检索。',
+              controls: [
+                { name: '添加并扫描 Git 仓库源', desc: '支持 owner/repo 简写或完整 Git URL 与可选分支，克隆并递归扫描全部 SKILL.md。' },
+                { name: '拉取并扫描 / 检查全部更新 / 安装选中', desc: '检测上游新提交，从 Monorepo 勾选需要的技能入库，已入库项自动标出。' },
+                { name: '在线市场 (skills.sh)', desc: '按关键词搜索市场技能，查看作者、安装量与标签并一键下载入库。' },
+                { name: '添加自定义 JSON 源', desc: '接入团队内部或第三方标准 JSON 源 URL（支持 {query} 关键词占位符）。' },
+              ],
+              tip: '设置里配置代理或 GitHub 加速镜像后，Git 拉取与市场检索都会自动生效。',
+            },
+            {
+              id: 'mod-agents',
+              navTab: 'agents',
+              title: '7. Agent 配置',
+              summary: '管理 11 个内置 AI 工具与自定义 Agent 的启用状态、目录模板、默认模式与全局屏蔽项。',
+              controls: [
+                { name: '重新扫描本机 Agent', desc: '重新探测新安装的 AI 工具目录并自动开启。' },
+                { name: '新增自定义 Agent', desc: '添加未内置工具，自定义用户目录、项目相对目录与默认部署模式。' },
+                { name: '展开卡片配置详情', desc: '修改 ~ / %USERPROFILE% / %APPDATA% 路径模板、默认模式、工作流指引开关，以及解除全局屏蔽项。' },
+              ],
+              tip: '内置 Agent 不可删除但可关闭开关；自定义 Agent 支持随时删除。',
+            },
+            {
+              id: 'mod-settings',
+              navTab: 'settings',
+              title: '8. 设置',
+              summary: '控制界面外观、语言与导航位置、数据目录与便携模式、网络代理及系统托盘自启。',
+              controls: [
+                { name: '外观与语言', desc: '主题（跟随系统/浅色/深色）、跟随 Windows 强调色、简中/English（托盘同步）及导航栏位置（左侧栏 / 顶部单行栏），均可通过右上角快捷按钮一键切换。' },
+                { name: '中央库与便携模式', desc: '查看并打开当前数据根目录；标准模式下支持修改自定义中央库路径。' },
+                { name: '网络、代理与 GitHub', desc: '配置 HTTP/SOCKS5 代理、GitHub 加速镜像前缀与 Personal Access Token。' },
+                { name: '系统托盘与后台行为', desc: '关闭隐藏到托盘、开机静默自启（--minimized）、后台更新检查间隔（最低 15 分钟）与外部编辑器命令。' },
+              ],
+              tip: '文本框改动（如代理、镜像、Token、编辑器命令）请记得点击「保存设置」。',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'agents-table',
+      group: 'reference',
+      navTitle: '支持的 AI 工具路径表',
+      eyebrow: '参考手册 · 第 9 章',
+      title: '支持的 AI 工具路径表',
+      lead: '以下是 SkillsMan 开箱内置支持的 11 个 Agent 预设目录映射与自动探测依据；如果有其他工具，可在「Agent 配置」里自定义添加。',
+      headerAction: {
+        label: '前往 Agent 配置',
+        targetTab: 'agents',
+      },
+      blocks: [
+        {
+          kind: 'agents-table',
+          headers: ['Agent 名称', '用户级 Skills 目录', '项目级相对目录', '默认模式', '本机探测依据'],
+        },
+      ],
+    },
+    {
+      id: 'mechanisms',
+      group: 'reference',
+      navTitle: '底层机制与 SKILL.md 规范',
+      eyebrow: '参考手册 · 第 10 章',
+      title: '底层机制与 SKILL.md 规范',
+      lead: '面向进阶排查与手写规范：查阅三层解析优先级、格式示例、健康检查分类与快捷键；默认折叠，点开即看。',
+      blocks: [
+        {
+          kind: 'mechanisms',
+          items: [
+            {
+              id: 'mech-scope',
+              badge: '机制 1',
+              title: '三层作用域解析与屏蔽优先级规则',
+              summary: '用户级与项目级完全独立计算，全局配置绝不污染项目目录。',
+              paragraphs: [
+                '内存解析器按严格优先级合并最终生效列表；当多个工作流或直配命中同一个 Skill 时，会自动合并来源标签并只部署 1 份物理目录。',
+              ],
+              bullets: [
+                '用户级公式：(全局 Skills/工作流 − Agent 全局屏蔽项) ∪ Agent 用户级直配。直配优先级高于全局屏蔽。',
+                '项目级公式：(项目直配 ∪ 项目工作流展开 − 项目排除 − 单 Agent 屏蔽) ∪ 单 Agent 例外追加。',
+              ],
+            },
+            {
+              id: 'mech-deploy',
+              badge: '机制 2',
+              title: '部署模式优先级与「目录联接 / 文件复制」完整对比',
+              summary: '生效顺序：单项目内单 Agent 例外覆写 > 项目部署模式覆写 > Agent 默认模式（默认目录联接）。',
+              paragraphs: [
+                '目录联接通过 Windows 原生重解析点创建，无需管理员权限，修改中央库实时生效。',
+              ],
+              table: {
+                headers: ['维度', '目录联接（默认）', '真实文件复制'],
+                rows: [
+                  ['磁盘占用', '零额外复制，指向中央库同一份文件', '在目标目录生成独立副本'],
+                  ['同步方式', '修改中央库后所有链接工具实时生效', '保存或同步时按 SHA-256 哈希对比更新'],
+                  ['适合提交 Git / 容器', '不建议（指向本机绝对路径）', '适合（真实文件可跨设备与容器使用）'],
+                  ['外部修改保护', '直接读写正本', '副本被外部改动后触发漂移提示，不静默覆盖'],
+                ],
+              },
+            },
+            {
+              id: 'mech-skillmd',
+              badge: '机制 3',
+              title: 'SKILL.md Frontmatter 格式与自动回退规则',
+              summary: '扫描目录内大小写不敏感的 SKILL.md（自动跳过 .git 与 node_modules）。',
+              paragraphs: [
+                '若省略 YAML Frontmatter 的 name 或 description，会自动回退读取首个 # 一级标题（或目录名）和正文首段；支持多行 | / > 描述及行内/短横线列表 tags。',
+              ],
+              codeBlock: {
+                label: '标准 SKILL.md 示例',
+                code: `---
 name: Clean Go Reviewer
 description: Review Go edits for error handling and test coverage.
 author: Alice
@@ -679,65 +687,60 @@ Apply before completing any Go package changes.
 ## Instructions
 1. Check wrapped errors and context propagation.
 2. Run \`go test ./...\` after final edits.`,
-        },
-      },
-      {
-        id: 'mech-gitignore',
-        badge: '机制 4',
-        title: '项目 .gitignore 自动托管区块格式',
-        summary: '开启「自动维护 .gitignore 托管区块」后，SkillsMan 仅在专用标记之间增删条目，绝不破坏你原有的忽略规则。',
-        paragraphs: [
-          '当你在项目里关闭某个 Agent、取消某条 Skill 分配，或关闭托管开关时，下一次同步会自动精简或完整移除这段标记区块（不会创建空 .gitignore 文件）。',
-        ],
-        codeBlock: {
-          label: '项目根目录 .gitignore 中的托管片段',
-          code: `# >>> SkillsMan Managed >>>
+              },
+            },
+            {
+              id: 'mech-gitignore',
+              badge: '机制 4',
+              title: '项目 .gitignore 自动托管区块格式',
+              summary: '只在专用起止注释之间原子增删路径，不影响项目原有的忽略规则。',
+              paragraphs: [
+                '关闭某 Agent、取消项目分配或关闭自动托管开关时，下一次同步会自动精简或完整移除这段托管区块（不会生成空 .gitignore）。',
+              ],
+              codeBlock: {
+                label: '.gitignore 托管片段示例',
+                code: `# >>> SkillsMan Managed >>>
 .claude/skills/git-commit-helper/
 .cursor/skills/git-commit-helper/
 # <<< SkillsMan Managed <<<`,
-        },
-      },
-      {
-        id: 'mech-health',
-        badge: '机制 5',
-        title: '健康检查 4 类异常与无损冲突保护机制',
-        summary: '每次刷新和同步都会扫描状态文件中的部署记录与冲突清单，绝不静默删改未知文件。',
-        paragraphs: [
-          '若目标位置已经存在非 SkillsMan 创建的目录、或目标目录下内容发生未知变动，同步器会记录 ConflictItem 并跳过写入，交由用户在「总览」面板抉择。',
-        ],
-        table: {
-          headers: ['问题类型', '常见触发原因', '推荐处理动作'],
-          rows: [
-            { cols: ['conflict', '目标位置原本就有手动建的同名 Skill 目录，或切换 Copy→Junction 前副本有未同步修改', '想保留就点「收编入库」；想用库内版本替换就点「备份后覆盖」（原目录存入 backups/）'] },
-            { cols: ['drift', '采用 Copy 模式部署后，你或同事直接在目标目录修改了文件导致哈希不一致', '在「总览」点「强制覆盖同步」用正本覆写，或先手动合并修改回中央库'] },
-            { cols: ['broken-junction', 'Junction 被外部软件删成了普通目录、指向了旧移动路径，或指向目标已丢失', '点「强制覆盖同步」重建正确的目录联接'] },
-            { cols: ['missing-target', '状态显示应已部署，但磁盘上的目标文件夹被外部手动删除了', '点「强制覆盖同步」或顶部「立即同步全部」重新创建'] },
+              },
+            },
+            {
+              id: 'mech-health',
+              badge: '机制 5',
+              title: '健康检查 4 类异常与无损处理动作',
+              summary: '遇到非托管文件或未知修改时主动停手并报告给用户处理。',
+              paragraphs: [
+                '所有异常都在「总览 → 状态与冲突处理」集中展示。',
+              ],
+              table: {
+                headers: ['异常类型', '常见原因', '处理方式'],
+                rows: [
+                  ['冲突', '目标位置已有非托管旧目录，或切回目录联接前副本有改动', '选「收编入库」保留，或选「备份后覆盖」（原目录存入 backups/）'],
+                  ['漂移', '文件复制副本在磁盘被外部修改，哈希与记录不一致', '点「强制覆盖同步」用正本覆写，或先合并改动回正本'],
+                  ['联接断裂', '目录联接变成普通目录、指向失效或目标不存在', '点「强制覆盖同步」重建联接'],
+                  ['目标缺失', '状态显示已部署，但磁盘目标文件夹被外部删除', '点「强制覆盖同步」或顶部「立即同步全部」恢复'],
+                ],
+              },
+            },
+            {
+              id: 'mech-storage',
+              badge: '机制 6',
+              title: '数据目录结构、便携模式、Ctrl+K 与托盘快捷键',
+              summary: '了解持久化数据分布以及全局快速操作入口。',
+              paragraphs: [
+                '标准模式默认保存在 ~/.skillsman（自定义路径记录在 %LOCALAPPDATA%\\SkillsMan\\bootstrap.json）；若在 exe 同级放置 portable 空文件或 data/ 文件夹，则切换为便携模式并使用 ./data。',
+              ],
+              bullets: [
+                '数据根目录：state.json（状态与部署追踪）、store/（Skill 正本）、repos/（Git 缓存）、guides/（工作流指引）、backups/（冲突备份）、docs/（浏览器文档缓存）。',
+                '全局命令面板（Ctrl+K）：快速跳转任意页面、搜索 Skill 打开抽屉、执行「立即同步全部」或「打开文档」。',
+                '右上角快捷控制与双布局导航：标题栏右上角集成语言切换（中 / EN）、浅色/深色主题切换与左侧栏/顶部单行栏切换（窄屏自动收纳溢出菜单至 ⋯）；左侧栏底部支持收起为窄图标栏。',
+                '系统托盘：左键切换窗口显隐；右键可快速勾选全局工作流、同步全部、健康检查、检查仓库更新或设置开机静默自启（--minimized）。',
+              ],
+            },
           ],
         },
-      },
-      {
-        id: 'mech-storage',
-        badge: '机制 6',
-        title: '数据目录、便携模式、快捷键 (Ctrl+K) 与系统托盘',
-        summary: '了解所有持久化文件的存储位置、便携模式触发条件以及全局快捷操作。',
-        paragraphs: [
-          '标准模式下数据默认保存在 `~/.skillsman`（若修改了自定义目录，指向信息保存在 `%LOCALAPPDATA%\\SkillsMan\\bootstrap.json`）。如果在 `SkillsMan.exe` 同级目录存在名为 `portable` 的文件或 `data` 文件夹，应用会自动进入绿色便携模式，全部数据存入同级 `data/` 目录。',
-        ],
-        bullets: [
-          '数据根目录结构：`state.json`（全局配置与部署追踪表）、`store/`（Skill 正本）、`repos/`（Git 仓库缓存）、`guides/`（工作流编排指引）、`backups/`（冲突解决备份）、`docs/`（浏览器打开文档缓存）。',
-          '全局命令面板（`Ctrl+K`）：随时唤醒，支持模糊搜索页面导航、任意 Skill（回车直达详情抽屉）、工作流、项目以及「立即同步全部」「打开文档」等快捷动作。',
-          'Windows 系统托盘菜单：左键单击显示/隐藏主窗口；右键支持快速勾选开关全局工作流、立即同步全部、运行健康检查、检查仓库更新、一键打开使用指南以及开机静默自启（`--minimized`）。',
-        ],
-      },
-    ],
-  },
-  ui: {
-    noSearchMatches: '没有找到匹配的内容，换个关键词试试吧（比如：收编、Junction、Cursor、工作流）。',
-    clearSearch: '清空搜索',
-    themeSystem: '跟随系统',
-    themeLight: '浅色',
-    themeDark: '深色',
-    langSwitchLabel: '语言',
-    offlineBadge: '单文件离线文档',
-  },
+      ],
+    },
+  ],
 };

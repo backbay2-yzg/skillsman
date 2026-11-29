@@ -60,17 +60,17 @@ export const SettingsCard: React.FC<{
 }> = ({ icon, title, description, right, onClick, className = '' }) => (
   <div
     onClick={onClick}
-    className={`fluent-card px-4 py-3.5 flex items-center justify-between gap-4 ${
+    className={`fluent-card px-4 py-3.5 flex flex-wrap items-center justify-between gap-4 ${
       onClick ? 'fluent-card-interactive cursor-pointer' : ''
     } ${className}`}
   >
-    <div className="flex items-center gap-3.5 min-w-0">
+    <div className="flex items-center gap-3.5 min-w-0 flex-1">
       {icon && (
         <div className="w-8 h-8 rounded-md flex items-center justify-center shrink-0 bg-[var(--card-subtle)] text-[var(--text-secondary)]">
           {icon}
         </div>
       )}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
           {title}
         </div>
@@ -81,7 +81,7 @@ export const SettingsCard: React.FC<{
         )}
       </div>
     </div>
-    {right && <div className="shrink-0 flex items-center gap-2">{right}</div>}
+    {right && <div className="shrink-0 max-w-full flex items-center gap-2">{right}</div>}
   </div>
 );
 

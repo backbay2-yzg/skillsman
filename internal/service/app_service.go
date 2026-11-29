@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -38,8 +39,10 @@ type RuntimeHooks struct {
 
 // SkillsService exposes all backend operations to the Wails v3 frontend.
 type SkillsService struct {
-	store *storage.Store
-	hooks *RuntimeHooks
+	store     *storage.Store
+	hooks     *RuntimeHooks
+	repoMu    sync.Mutex
+	repoLocks map[string]*sync.Mutex
 }
 
 // NewSkillsService constructs a new SkillsService instance.
@@ -48,9 +51,30 @@ func NewSkillsService(store *storage.Store, hooks *RuntimeHooks) *SkillsService 
 		hooks = &RuntimeHooks{}
 	}
 	return &SkillsService{
-		store: store,
-		hooks: hooks,
+		store:     store,
+		hooks:     hooks,
+		repoLocks: make(map[string]*sync.Mutex),
 	}
+}
+
+func (s *SkillsService) lockRepoKey(key string) func() {
+	norm := resolver.NormalizePathKey(key)
+	s.repoMu.Lock()
+	if s.repoLocks == nil {
+		s.repoLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := s.repoLocks[norm]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.repoLocks[norm] = mu
+	}
+	s.repoMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (s *SkillsService) isEnglish() bool {
+	return s.store.StateSnapshot().Settings.Language == model.LangEnUS
 }
 
 func (s *SkillsService) emitStateChanged(reason string) {
@@ -107,10 +131,13 @@ func (s *SkillsService) CreateSkill(name, desc, author, version string, tags []s
 		body = fmt.Sprintf("# %s\n\nDescribe when and how the AI agent should apply this skill.\n", name)
 	}
 
+	storeDir := s.store.Paths().Store
 	var created model.Skill
+	var createdDir string
 	err := s.store.Update(func(st *model.AppState) error {
-		slug := uniqueSkillSlug(st.Skills, skillpkg.SanitizeSlug(name), s.store.Paths().Store)
-		dir := s.store.SkillStorePath(slug)
+		slug := uniqueSkillSlug(st.Skills, skillpkg.SanitizeSlug(name), storeDir)
+		dir := filepath.Join(storeDir, slug)
+		createdDir = dir
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
@@ -128,7 +155,7 @@ func (s *SkillsService) CreateSkill(name, desc, author, version string, tags []s
 		}
 		now := time.Now().Format(time.RFC3339)
 		created = model.Skill{
-			ID:          fmt.Sprintf("sk-%s-%d", slug, time.Now().UnixNano()%100000),
+			ID:          skillpkg.NewID("sk", slug),
 			Slug:        slug,
 			Name:        meta.Name,
 			Description: meta.Description,
@@ -145,6 +172,9 @@ func (s *SkillsService) CreateSkill(name, desc, author, version string, tags []s
 		st.Skills = append(st.Skills, created)
 		return nil
 	})
+	if err != nil && createdDir != "" {
+		_ = os.RemoveAll(createdDir)
+	}
 	if err == nil {
 		s.emitStateChanged("skill:created")
 	}
@@ -187,6 +217,10 @@ func (s *SkillsService) ReadSkillContent(skillID string) (model.SkillContent, er
 func (s *SkillsService) SaveSkillContent(skillID, name, desc, author, version string, tags []string, body string) (model.Skill, error) {
 	var updated model.Skill
 	guidesDir := s.store.Paths().Guides
+	var skillMDPath string
+	var prevBytes []byte
+	var hadPrev bool
+	var wroteFile bool
 	err := s.store.Update(func(st *model.AppState) error {
 		idx := -1
 		for i := range st.Skills {
@@ -202,10 +236,21 @@ func (s *SkillsService) SaveSkillContent(skillID, name, desc, author, version st
 		if strings.TrimSpace(name) == "" {
 			name = sk.Name
 		}
+		skillMDPath = filepath.Join(sk.StorePath, "SKILL.md")
+		if b, rerr := os.ReadFile(skillMDPath); rerr == nil {
+			prevBytes = b
+			hadPrev = true
+		}
 		md := skillpkg.SerializeSkillMD(name, desc, author, version, tags, body)
-		if err := os.WriteFile(filepath.Join(sk.StorePath, "SKILL.md"), []byte(md), 0644); err != nil {
+		tmpPath := skillMDPath + ".tmp"
+		if err := os.WriteFile(tmpPath, []byte(md), 0644); err != nil {
 			return err
 		}
+		if err := os.Rename(tmpPath, skillMDPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		wroteFile = true
 		meta, _, files, err := skillpkg.ParseSkillDir(sk.StorePath)
 		if err != nil {
 			return err
@@ -227,6 +272,9 @@ func (s *SkillsService) SaveSkillContent(skillID, name, desc, author, version st
 		deployer.SyncAll(st, guidesDir)
 		return nil
 	})
+	if err != nil && wroteFile && hadPrev {
+		_ = os.WriteFile(skillMDPath, prevBytes, 0644)
+	}
 	if err == nil {
 		s.emitStateChanged("skill:updated")
 	}
@@ -236,6 +284,7 @@ func (s *SkillsService) SaveSkillContent(skillID, name, desc, author, version st
 // DeleteSkill removes a skill from all assignments, cleans up deployments, and deletes its central store folder.
 func (s *SkillsService) DeleteSkill(skillID string) error {
 	paths := s.store.Paths()
+	var storePath string
 	err := s.store.Update(func(st *model.AppState) error {
 		idx := -1
 		for i := range st.Skills {
@@ -247,7 +296,7 @@ func (s *SkillsService) DeleteSkill(skillID string) error {
 		if idx < 0 {
 			return fmt.Errorf("skill not found: %s", skillID)
 		}
-		storePath := st.Skills[idx].StorePath
+		storePath = st.Skills[idx].StorePath
 		st.Skills = append(st.Skills[:idx], st.Skills[idx+1:]...)
 
 		st.Global.SkillIDs = removeStr(st.Global.SkillIDs, skillID)
@@ -269,19 +318,23 @@ func (s *SkillsService) DeleteSkill(skillID string) error {
 				st.Workflows[i].Stages[j].SkillIDs = removeStr(st.Workflows[i].Stages[j].SkillIDs, skillID)
 			}
 		}
+		for i := range st.Repos {
+			markInstalledDiscovered(st.Skills, &st.Repos[i])
+		}
 
 		// Sync first so all junctions/copies pointing to storePath are removed cleanly
 		deployer.SyncAll(st, paths.Guides)
-
-		// Only delete store folder if it resides inside canonical storeRoot
-		cleanStore := filepath.Clean(paths.Store)
-		cleanTarget := filepath.Clean(storePath)
-		if strings.HasPrefix(strings.ToLower(cleanTarget), strings.ToLower(cleanStore+string(filepath.Separator))) {
-			_ = os.RemoveAll(cleanTarget)
-		}
 		return nil
 	})
 	if err == nil {
+		// Delete store folder only after state.json commit succeeds, and only inside canonical storeRoot
+		if strings.TrimSpace(storePath) != "" {
+			cleanStore := filepath.Clean(paths.Store)
+			cleanTarget := filepath.Clean(storePath)
+			if strings.HasPrefix(strings.ToLower(cleanTarget), strings.ToLower(cleanStore+string(filepath.Separator))) {
+				_ = os.RemoveAll(cleanTarget)
+			}
+		}
 		s.emitStateChanged("skill:deleted")
 	}
 	return err
@@ -292,8 +345,12 @@ func (s *SkillsService) ImportSkillFolder() (*model.Skill, error) {
 	if s.hooks == nil || s.hooks.App == nil {
 		return nil, errors.New("dialog runtime not initialized")
 	}
+	title := "选择 Skill 文件夹 (需包含 SKILL.md)"
+	if s.isEnglish() {
+		title = "Select Skill Folder (must contain SKILL.md)"
+	}
 	dlg := s.hooks.App.Dialog.OpenFile().
-		SetTitle("选择 Skill 文件夹 (需包含 SKILL.md)").
+		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
 	if s.hooks.MainWindow != nil {
@@ -315,6 +372,9 @@ func (s *SkillsService) ImportSkillFolder() (*model.Skill, error) {
 		return nil
 	})
 	if err != nil {
+		if imported.StorePath != "" {
+			_ = os.RemoveAll(imported.StorePath)
+		}
 		return nil, err
 	}
 	s.emitStateChanged("skill:imported")
@@ -326,11 +386,17 @@ func (s *SkillsService) ImportSkillZip() (*model.Skill, error) {
 	if s.hooks == nil || s.hooks.App == nil {
 		return nil, errors.New("dialog runtime not initialized")
 	}
+	title := "选择 Skill ZIP 压缩包"
+	filterLabel := "ZIP 压缩包 (*.zip)"
+	if s.isEnglish() {
+		title = "Select Skill ZIP Archive"
+		filterLabel = "ZIP Archives (*.zip)"
+	}
 	dlg := s.hooks.App.Dialog.OpenFile().
-		SetTitle("选择 Skill ZIP 压缩包").
+		SetTitle(title).
 		CanChooseFiles(true).
 		CanChooseDirectories(false).
-		AddFilter("ZIP Archives (*.zip)", "*.zip")
+		AddFilter(filterLabel, "*.zip")
 	if s.hooks.MainWindow != nil {
 		dlg.AttachToWindow(s.hooks.MainWindow)
 	}
@@ -350,10 +416,19 @@ func (s *SkillsService) ImportSkillZip() (*model.Skill, error) {
 		return nil, err
 	}
 
+	preferredSlug := ""
+	if filepath.Clean(skillDir) == filepath.Clean(tmpDir) {
+		if meta, _, _, perr := skillpkg.ParseSkillDir(skillDir); perr == nil && strings.TrimSpace(meta.Name) != "" {
+			preferredSlug = meta.Name
+		} else {
+			preferredSlug = strings.TrimSuffix(filepath.Base(zipPath), filepath.Ext(zipPath))
+		}
+	}
+
 	var imported model.Skill
 	storeDir := s.store.Paths().Store
 	err = s.store.Update(func(st *model.AppState) error {
-		sk, err := deployer.AdoptSkillDir(st, skillDir, storeDir, "local")
+		sk, err := deployer.AdoptSkillDirWithSlug(st, skillDir, preferredSlug, storeDir, "local")
 		if err != nil {
 			return err
 		}
@@ -363,6 +438,9 @@ func (s *SkillsService) ImportSkillZip() (*model.Skill, error) {
 		return nil
 	})
 	if err != nil {
+		if imported.StorePath != "" {
+			_ = os.RemoveAll(imported.StorePath)
+		}
 		return nil, err
 	}
 	s.emitStateChanged("skill:imported")
@@ -380,6 +458,19 @@ func (s *SkillsService) AdoptLocalSkills(paths []string) ([]model.Skill, error) 
 	if len(paths) == 0 {
 		return nil, nil
 	}
+	cleanedPaths := make([]string, 0, len(paths))
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return nil, errors.New("skill directory path cannot be empty")
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		cleanedPaths = append(cleanedPaths, filepath.Clean(abs))
+	}
+
 	stPaths := s.store.Paths()
 	detected := deployer.ScanLocalUnmanagedSkills(s.store.StateSnapshot(), stPaths.Store)
 	originAgentByPath := make(map[string]string, len(detected))
@@ -387,43 +478,83 @@ func (s *SkillsService) AdoptLocalSkills(paths []string) ([]model.Skill, error) 
 		originAgentByPath[resolver.NormalizePathKey(d.Path)] = d.AgentID
 	}
 
+	type movedBackup struct {
+		origPath   string
+		backupPath string
+	}
+
 	var adopted []model.Skill
+	var createdStoreDirs []string
+	var movedBackups []movedBackup
+
 	err := s.store.Update(func(st *model.AppState) error {
-		for _, p := range paths {
-			clean := filepath.Clean(p)
+		adopted = nil
+		createdStoreDirs = nil
+		movedBackups = nil
+
+		type pendingMove struct {
+			origPath string
+		}
+		var pending []pendingMove
+
+		// Phase 1: Copy all skills into central store before modifying any origin folders
+		for _, clean := range cleanedPaths {
 			sk, err := deployer.AdoptSkillDir(st, clean, stPaths.Store, "adopted")
 			if err != nil {
 				return err
 			}
-			// Verify store copy exists before replacing unmanaged folder
+			createdStoreDirs = append(createdStoreDirs, sk.StorePath)
 			if _, statErr := os.Stat(filepath.Join(sk.StorePath, "SKILL.md")); statErr == nil {
 				if originAgentID, ok := originAgentByPath[resolver.NormalizePathKey(clean)]; ok && originAgentID != "" {
+					originEnabled := false
 					for i := range st.Agents {
 						if st.Agents[i].ID == originAgentID {
 							st.Agents[i].UserSkillIDs = appendUniqueStr(st.Agents[i].UserSkillIDs, sk.ID)
+							originEnabled = st.Agents[i].Enabled
 							break
 						}
 					}
-					// Only remove the original folder when it matches the slug that SyncAll will link back
-					if strings.EqualFold(filepath.Base(clean), sk.Slug) {
-						isJ, _ := winutil.IsJunction(clean)
-						if isJ {
-							_ = winutil.RemoveJunction(clean)
-						} else {
-							_ = os.RemoveAll(clean)
-						}
+					// Only replace original folder when origin agent is enabled so SyncAll recreates the managed link
+					if originEnabled && strings.EqualFold(filepath.Base(clean), sk.Slug) {
+						pending = append(pending, pendingMove{origPath: clean})
 					}
 				}
 			}
 			adopted = append(adopted, sk)
 		}
+
+		// Phase 2: Move original folders aside to reversible backups so SyncAll can replace them cleanly
+		for i, pm := range pending {
+			bak := filepath.Join(filepath.Dir(pm.origPath), fmt.Sprintf(".skillsman-adopt-bak-%d-%d-%s", time.Now().UnixNano(), i, filepath.Base(pm.origPath)))
+			if err := os.Rename(pm.origPath, bak); err != nil {
+				return fmt.Errorf("failed to prepare %s for adoption: %w", pm.origPath, err)
+			}
+			movedBackups = append(movedBackups, movedBackup{origPath: pm.origPath, backupPath: bak})
+		}
+
 		deployer.SyncAll(st, stPaths.Guides)
 		return nil
 	})
-	if err == nil {
-		s.emitStateChanged("skills:adopted")
+	if err != nil {
+		// Roll back any moved origin folders and remove newly created store dirs
+		for _, mb := range movedBackups {
+			_ = os.RemoveAll(mb.origPath)
+			_ = os.Rename(mb.backupPath, mb.origPath)
+		}
+		for _, dir := range createdStoreDirs {
+			_ = os.RemoveAll(dir)
+		}
+		return nil, err
 	}
-	return adopted, err
+	for _, mb := range movedBackups {
+		if isJ, _ := winutil.IsJunction(mb.backupPath); isJ {
+			_ = winutil.RemoveJunction(mb.backupPath)
+		} else {
+			_ = os.RemoveAll(mb.backupPath)
+		}
+	}
+	s.emitStateChanged("skills:adopted")
+	return adopted, nil
 }
 
 // OpenSkillFolder reveals a skill's central store directory in Windows Explorer.
@@ -578,7 +709,7 @@ func (s *SkillsService) SaveWorkflow(wf model.Workflow) (model.Workflow, error) 
 	}
 	for i := range wf.Stages {
 		if wf.Stages[i].ID == "" {
-			wf.Stages[i].ID = fmt.Sprintf("stg-%d-%d", i+1, time.Now().UnixNano()%10000)
+			wf.Stages[i].ID = skillpkg.NewID("stg", "")
 		}
 		wf.Stages[i].Order = i + 1
 		if wf.Stages[i].SkillIDs == nil {
@@ -589,8 +720,9 @@ func (s *SkillsService) SaveWorkflow(wf model.Workflow) (model.Workflow, error) 
 	var saved model.Workflow
 	guidesDir := s.store.Paths().Guides
 	err := s.store.Update(func(st *model.AppState) error {
+		wf.Slug = uniqueWorkflowSlug(st.Workflows, wf.Slug, wf.ID)
 		if wf.ID == "" {
-			wf.ID = fmt.Sprintf("wf-%s-%d", wf.Slug, time.Now().UnixNano()%100000)
+			wf.ID = skillpkg.NewID("wf", wf.Slug)
 			wf.CreatedAt = now
 			wf.UpdatedAt = now
 			st.Workflows = append(st.Workflows, wf)
@@ -685,8 +817,12 @@ func (s *SkillsService) PickProjectFolder() (string, error) {
 	if s.hooks == nil || s.hooks.App == nil {
 		return "", errors.New("dialog runtime not initialized")
 	}
+	title := "选择项目根目录"
+	if s.isEnglish() {
+		title = "Select Project Root Folder"
+	}
 	dlg := s.hooks.App.Dialog.OpenFile().
-		SetTitle("选择项目根目录").
+		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
 	if s.hooks.MainWindow != nil {
@@ -697,10 +833,15 @@ func (s *SkillsService) PickProjectFolder() (string, error) {
 
 // AddProject registers a project directory and defaults to enabling all currently enabled agents.
 func (s *SkillsService) AddProject(path string) (model.Project, error) {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
 		return model.Project{}, errors.New("project path is required")
 	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return model.Project{}, err
+	}
+	clean := filepath.Clean(abs)
 	st, err := os.Stat(clean)
 	if err != nil || !st.IsDir() {
 		return model.Project{}, fmt.Errorf("directory does not exist: %s", clean)
@@ -722,7 +863,7 @@ func (s *SkillsService) AddProject(path string) (model.Project, error) {
 		}
 		name := filepath.Base(clean)
 		added = model.Project{
-			ID:                   fmt.Sprintf("proj-%s-%d", skillpkg.SanitizeSlug(name), time.Now().UnixNano()%100000),
+			ID:                   skillpkg.NewID("proj", skillpkg.SanitizeSlug(name)),
 			Name:                 name,
 			Path:                 clean,
 			EnabledAgentIDs:      enabledAgents,
@@ -747,8 +888,12 @@ func (s *SkillsService) ScanWorkspaceForProjects() ([]string, error) {
 	if s.hooks == nil || s.hooks.App == nil {
 		return nil, errors.New("dialog runtime not initialized")
 	}
+	title := "选择代码工作区根目录以批量扫描项目"
+	if s.isEnglish() {
+		title = "Select Workspace Root to Scan Projects"
+	}
 	dlg := s.hooks.App.Dialog.OpenFile().
-		SetTitle("选择代码工作区根目录以批量扫描项目").
+		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
 	if s.hooks.MainWindow != nil {
@@ -802,14 +947,71 @@ func (s *SkillsService) ScanWorkspaceForProjects() ([]string, error) {
 
 // AddProjectsBatch registers multiple project paths at once.
 func (s *SkillsService) AddProjectsBatch(paths []string) ([]model.Project, error) {
-	var created []model.Project
-	for _, p := range paths {
-		proj, err := s.AddProject(p)
-		if err == nil {
-			created = append(created, proj)
-		}
+	if len(paths) == 0 {
+		return nil, nil
 	}
-	return created, nil
+	cleanedPaths := make([]string, 0, len(paths))
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return nil, errors.New("project path cannot be empty")
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		clean := filepath.Clean(abs)
+		st, err := os.Stat(clean)
+		if err != nil || !st.IsDir() {
+			return nil, fmt.Errorf("directory does not exist: %s", clean)
+		}
+		cleanedPaths = append(cleanedPaths, clean)
+	}
+
+	var result []model.Project
+	var addedAny bool
+	err := s.store.Update(func(appSt *model.AppState) error {
+		var enabledAgents []string
+		for _, a := range appSt.Agents {
+			if a.Enabled {
+				enabledAgents = append(enabledAgents, a.ID)
+			}
+		}
+		for _, clean := range cleanedPaths {
+			var existing *model.Project
+			for i := range appSt.Projects {
+				if strings.EqualFold(filepath.Clean(appSt.Projects[i].Path), clean) {
+					existing = &appSt.Projects[i]
+					break
+				}
+			}
+			if existing != nil {
+				result = append(result, *existing)
+				continue
+			}
+			name := filepath.Base(clean)
+			proj := model.Project{
+				ID:                   skillpkg.NewID("proj", skillpkg.SanitizeSlug(name)),
+				Name:                 name,
+				Path:                 clean,
+				EnabledAgentIDs:      append([]string{}, enabledAgents...),
+				WorkflowIDs:          []string{},
+				DirectSkillIDs:       []string{},
+				ExcludedSkillIDs:     []string{},
+				AgentOverrides:       map[string]model.ProjectAgentOverride{},
+				ManageGitignore:      true,
+				WorkflowGuideEnabled: true,
+			}
+			appSt.Projects = append(appSt.Projects, proj)
+			result = append(result, proj)
+			addedAny = true
+		}
+		return nil
+	})
+	if err == nil && addedAny {
+		s.emitStateChanged("project:added")
+	}
+	return result, err
 }
 
 // UpdateProject saves project configuration and syncs that project's deployments.
@@ -941,13 +1143,36 @@ func (s *SkillsService) ToggleProjectWorkflow(projectID, agentID, workflowID str
 	})
 }
 
+// ToggleProjectWorkflowMute mutes or unmutes a project-inherited workflow for a specific agent.
+func (s *SkillsService) ToggleProjectWorkflowMute(projectID, agentID, workflowID string, muted bool) (model.SyncSummary, error) {
+	if strings.TrimSpace(agentID) == "" {
+		return model.SyncSummary{}, errors.New("agent id is required")
+	}
+	return s.mutateProjectAndSync(projectID, "project:workflow-mute", func(proj *model.Project) {
+		if proj.AgentOverrides == nil {
+			proj.AgentOverrides = map[string]model.ProjectAgentOverride{}
+		}
+		ov := proj.AgentOverrides[agentID]
+		if muted {
+			ov.MutedWorkflowIDs = appendUniqueStr(ov.MutedWorkflowIDs, workflowID)
+			ov.ExtraWorkflowIDs = removeStr(ov.ExtraWorkflowIDs, workflowID)
+		} else {
+			ov.MutedWorkflowIDs = removeStr(ov.MutedWorkflowIDs, workflowID)
+		}
+		proj.AgentOverrides[agentID] = ov
+	})
+}
+
 // SaveAgent creates a custom agent profile or updates an existing agent profile and syncs.
 func (s *SkillsService) SaveAgent(agent model.AgentProfile) (model.AgentProfile, error) {
 	agent.Name = strings.TrimSpace(agent.Name)
 	if agent.Name == "" {
 		return model.AgentProfile{}, errors.New("agent name is required")
 	}
-	if agent.DefaultDeployMode == "" {
+	if _, err := deployer.ValidateProjectRelDir(agent.ProjectSkillsRelDir); err != nil {
+		return model.AgentProfile{}, err
+	}
+	if agent.DefaultDeployMode != model.DeployCopy {
 		agent.DefaultDeployMode = model.DeployJunction
 	}
 	if agent.Icon == "" {
@@ -959,7 +1184,7 @@ func (s *SkillsService) SaveAgent(agent model.AgentProfile) (model.AgentProfile,
 	err := s.store.Update(func(st *model.AppState) error {
 		if agent.ID == "" {
 			slug := skillpkg.SanitizeSlug(agent.Name)
-			agent.ID = fmt.Sprintf("custom-%s-%d", slug, time.Now().UnixNano()%10000)
+			agent.ID = skillpkg.NewID("custom", slug)
 			agent.Builtin = false
 			st.Agents = append(st.Agents, agent)
 			saved = agent
@@ -1035,44 +1260,66 @@ func (s *SkillsService) RedetectAgents() ([]model.AgentProfile, error) {
 
 // AddRepo adds a Git repository source, clones it, and discovers SKILL.md entries.
 func (s *SkillsService) AddRepo(url, branch, name string) (model.RepoSource, error) {
-	norm := repo.NormalizeRepoURL(url)
-	if norm == "" {
-		return model.RepoSource{}, errors.New("repository URL is required")
+	norm, err := repo.ValidateRepoURL(url)
+	if err != nil {
+		return model.RepoSource{}, err
 	}
 	st := s.store.StateSnapshot()
 	paths := s.store.Paths()
 
-	id := fmt.Sprintf("repo-%s-%d", skillpkg.SanitizeSlug(name), time.Now().UnixNano()%100000)
-	if strings.TrimSpace(name) == "" {
-		id = fmt.Sprintf("repo-%s-%d", skillpkg.SanitizeSlug(norm), time.Now().UnixNano()%100000)
+	repoName := strings.TrimSpace(name)
+	slugSource := repoName
+	if slugSource == "" {
+		slugSource = repo.InferRepoName(norm)
 	}
+	shortSlug := skillpkg.SanitizeSlug(slugSource)
+	if runes := []rune(shortSlug); len(runes) > 32 {
+		shortSlug = strings.TrimRight(string(runes[:32]), "-")
+	}
+	id := skillpkg.NewID("repo", shortSlug)
 	r := model.RepoSource{
 		ID:        id,
-		Name:      strings.TrimSpace(name),
+		Name:      repoName,
 		URL:       norm,
 		Branch:    strings.TrimSpace(branch),
 		CachePath: filepath.Join(paths.Repos, id),
 	}
+	unlock := s.lockRepoKey(r.CachePath)
+	defer unlock()
+
 	if err := repo.SyncRepo(&r, paths.Repos, st.Settings); err != nil {
+		_ = os.RemoveAll(r.CachePath)
 		return model.RepoSource{}, err
 	}
 
-	err := s.store.Update(func(appSt *model.AppState) error {
+	err = s.store.Update(func(appSt *model.AppState) error {
 		markInstalledDiscovered(appSt.Skills, &r)
 		appSt.Repos = append(appSt.Repos, r)
 		return nil
 	})
-	if err == nil {
-		s.emitStateChanged("repo:added")
+	if err != nil {
+		_ = os.RemoveAll(r.CachePath)
+		return model.RepoSource{}, err
 	}
-	return r, err
+	s.emitStateChanged("repo:added")
+	return r, nil
 }
 
 // RefreshRepo fetches latest upstream commits and re-scans SKILL.md entries in the repo.
 func (s *SkillsService) RefreshRepo(repoID string) (model.RepoSource, error) {
-	st := s.store.StateSnapshot()
 	paths := s.store.Paths()
+	st0 := s.store.StateSnapshot()
+	lockPath := filepath.Join(paths.Repos, repoID)
+	for _, r := range st0.Repos {
+		if r.ID == repoID && r.CachePath != "" {
+			lockPath = r.CachePath
+			break
+		}
+	}
+	unlock := s.lockRepoKey(lockPath)
+	defer unlock()
 
+	st := s.store.StateSnapshot()
 	var target model.RepoSource
 	found := false
 	for _, r := range st.Repos {
@@ -1090,6 +1337,7 @@ func (s *SkillsService) RefreshRepo(repoID string) (model.RepoSource, error) {
 		return model.RepoSource{}, err
 	}
 
+	notFound := false
 	err := s.store.Update(func(appSt *model.AppState) error {
 		for i := range appSt.Repos {
 			if appSt.Repos[i].ID == repoID {
@@ -1105,16 +1353,34 @@ func (s *SkillsService) RefreshRepo(repoID string) (model.RepoSource, error) {
 				return nil
 			}
 		}
-		return nil
+		notFound = true
+		return fmt.Errorf("repository not found: %s", repoID)
 	})
-	if err == nil {
-		s.emitStateChanged("repo:refreshed")
+	if err != nil {
+		if notFound && target.CachePath != "" {
+			_ = os.RemoveAll(target.CachePath)
+		}
+		return model.RepoSource{}, err
 	}
-	return target, err
+	s.emitStateChanged("repo:refreshed")
+	return target, nil
 }
 
 // DeleteRepo removes a repository source and deletes its local clone cache.
 func (s *SkillsService) DeleteRepo(repoID string) error {
+	paths := s.store.Paths()
+	st0 := s.store.StateSnapshot()
+	lockPath := filepath.Join(paths.Repos, repoID)
+	for _, r := range st0.Repos {
+		if r.ID == repoID && r.CachePath != "" {
+			lockPath = r.CachePath
+			break
+		}
+	}
+	unlock := s.lockRepoKey(lockPath)
+	defer unlock()
+
+	var cachePath string
 	err := s.store.Update(func(st *model.AppState) error {
 		idx := -1
 		for i := range st.Repos {
@@ -1126,14 +1392,14 @@ func (s *SkillsService) DeleteRepo(repoID string) error {
 		if idx < 0 {
 			return fmt.Errorf("repository not found: %s", repoID)
 		}
-		cachePath := st.Repos[idx].CachePath
+		cachePath = st.Repos[idx].CachePath
 		st.Repos = append(st.Repos[:idx], st.Repos[idx+1:]...)
-		if cachePath != "" {
-			_ = os.RemoveAll(cachePath)
-		}
 		return nil
 	})
 	if err == nil {
+		if cachePath != "" {
+			_ = os.RemoveAll(cachePath)
+		}
 		s.emitStateChanged("repo:deleted")
 	}
 	return err
@@ -1142,8 +1408,18 @@ func (s *SkillsService) DeleteRepo(repoID string) error {
 // InstallRepoSkills installs or updates selected subpaths from a repository source into store/.
 func (s *SkillsService) InstallRepoSkills(repoID string, subpaths []string) ([]model.Skill, error) {
 	paths := s.store.Paths()
-	var installed []model.Skill
+	st0 := s.store.StateSnapshot()
+	lockPath := filepath.Join(paths.Repos, repoID)
+	for _, r := range st0.Repos {
+		if r.ID == repoID && r.CachePath != "" {
+			lockPath = r.CachePath
+			break
+		}
+	}
+	unlock := s.lockRepoKey(lockPath)
+	defer unlock()
 
+	var installed []model.Skill
 	err := s.store.Update(func(st *model.AppState) error {
 		repoIdx := -1
 		for i := range st.Repos {
@@ -1197,7 +1473,6 @@ func (s *SkillsService) CheckAllUpdates() ([]string, error) {
 	type result struct {
 		id           string
 		remoteCommit string
-		hasUpdate    bool
 		checkedAt    string
 	}
 	var results []result
@@ -1211,13 +1486,16 @@ func (s *SkillsService) CheckAllUpdates() ([]string, error) {
 			results = append(results, result{
 				id:           r.ID,
 				remoteCommit: r.RemoteCommit,
-				hasUpdate:    r.HasUpdate,
 				checkedAt:    r.LastCheckedAt,
 			})
 			if r.HasUpdate {
 				updatedRepos = append(updatedRepos, r.Name)
 			}
 		}
+	}
+
+	if len(results) == 0 {
+		return updatedRepos, nil
 	}
 
 	_ = s.store.Update(func(appSt *model.AppState) error {
@@ -1228,7 +1506,7 @@ func (s *SkillsService) CheckAllUpdates() ([]string, error) {
 		for i := range appSt.Repos {
 			if res, ok := resMap[appSt.Repos[i].ID]; ok {
 				appSt.Repos[i].RemoteCommit = res.remoteCommit
-				appSt.Repos[i].HasUpdate = res.hasUpdate
+				appSt.Repos[i].HasUpdate = appSt.Repos[i].LastCommit != "" && res.remoteCommit != "" && appSt.Repos[i].LastCommit != res.remoteCommit
 				appSt.Repos[i].LastCheckedAt = res.checkedAt
 			}
 		}
@@ -1306,19 +1584,22 @@ func (s *SkillsService) SearchRegistry(registryID, query string) ([]model.Regist
 // AddCustomRegistry adds a user-defined JSON registry endpoint.
 func (s *SkillsService) AddCustomRegistry(name, url string) (model.RegistrySource, error) {
 	name = strings.TrimSpace(name)
-	url = strings.TrimSpace(url)
-	if name == "" || url == "" {
-		return model.RegistrySource{}, errors.New("registry name and URL are required")
+	if name == "" {
+		return model.RegistrySource{}, errors.New("registry name is required")
+	}
+	validURL, err := repo.ValidateHTTPURL(url)
+	if err != nil {
+		return model.RegistrySource{}, err
 	}
 	reg := model.RegistrySource{
-		ID:      fmt.Sprintf("reg-%s-%d", skillpkg.SanitizeSlug(name), time.Now().UnixNano()%100000),
+		ID:      skillpkg.NewID("reg", skillpkg.SanitizeSlug(name)),
 		Name:    name,
 		Kind:    "custom-json",
-		URL:     url,
+		URL:     validURL,
 		Enabled: true,
 		Builtin: false,
 	}
-	err := s.store.Update(func(st *model.AppState) error {
+	err = s.store.Update(func(st *model.AppState) error {
 		st.Registries = append(st.Registries, reg)
 		return nil
 	})
@@ -1358,12 +1639,25 @@ func (s *SkillsService) InstallRegistryItem(item model.RegistryItem) (model.Skil
 	st := s.store.StateSnapshot()
 	paths := s.store.Paths()
 
+	repoKey, _, err := repo.RegistryRepoKey(item.RepoURL)
+	if err != nil {
+		return model.Skill{}, err
+	}
+	unlock := s.lockRepoKey(filepath.Join(paths.Repos, repoKey))
+	defer unlock()
+
+	tmpRepo, subpath, err := repo.PrepareRegistryRepo(item, paths.Repos, st.Settings)
+	if err != nil {
+		return model.Skill{}, err
+	}
+
 	var installed model.Skill
-	err := s.store.Update(func(appSt *model.AppState) error {
-		sk, updated, err := repo.InstallFromRegistryItem(item, paths.Repos, paths.Store, appSt.Skills, st.Settings)
+	err = s.store.Update(func(appSt *model.AppState) error {
+		sk, updated, err := repo.InstallSkillFromRepo(tmpRepo, subpath, paths.Store, appSt.Skills)
 		if err != nil {
 			return err
 		}
+		sk.SourceType = "registry"
 		if updated {
 			for i := range appSt.Skills {
 				if appSt.Skills[i].ID == sk.ID {
@@ -1415,10 +1709,30 @@ func (s *SkillsService) SyncProject(projectID string) (model.SyncSummary, error)
 	return summary, err
 }
 
+var zhHealthMessages = map[string]string{
+	"Target directory already exists and is not managed by SkillsMan": "目标路径已存在非 SkillsMan 托管的目录",
+	"Local copy has un-synced edits before switching to Junction":      "切回目录联接前，本地复制副本存在未同步的修改",
+	"Target exists as non-junction directory":                         "目标路径已存在且不是目录联接",
+	"Copy target has local modifications (drift detected)":            "文件复制副本在磁盘被外部修改（检测到漂移）",
+	"Deployed skill path does not exist on disk":                      "已部署的 Skill 路径在磁盘上不存在",
+	"Expected junction but found regular directory":                   "应为目录联接，但磁盘上是普通目录",
+	"Junction target points to an outdated path":                      "目录联接指向了过期路径",
+	"Junction target directory is missing":                            "目录联接指向的源目录不存在",
+	"Copied skill files were modified locally":                        "复制的 Skill 文件在本地被修改",
+}
+
 // CheckHealth scans all tracked deployments and conflicts for broken junctions or content drift.
 func (s *SkillsService) CheckHealth() []model.HealthIssue {
 	st := s.store.StateSnapshot()
-	return deployer.CheckHealth(st)
+	issues := deployer.CheckHealth(st)
+	if st.Settings.Language != model.LangEnUS {
+		for i := range issues {
+			if msg, ok := zhHealthMessages[issues[i].Message]; ok {
+				issues[i].Message = msg
+			}
+		}
+	}
+	return issues
 }
 
 // ResolveConflictBackup moves an unmanaged conflicting folder into backups/ and re-syncs.
@@ -1468,30 +1782,61 @@ func (s *SkillsService) ForceSyncDrift(targetPath string) (model.SyncSummary, er
 
 // SaveSettings updates user preferences, syncs Windows autostart registry, theme, and optional custom store root.
 func (s *SkillsService) SaveSettings(settings model.Settings) (model.AppSnapshot, error) {
-	oldSnap := s.store.StateSnapshot()
+	if strings.ContainsAny(settings.GitHubToken, "\r\n\x00") {
+		return model.AppSnapshot{}, errors.New("GitHub token contains invalid control characters")
+	}
+	if _, err := repo.ValidateProxyURL(settings.HTTPProxy); err != nil {
+		return model.AppSnapshot{}, err
+	}
+	if strings.TrimSpace(settings.GitHubMirror) != "" {
+		if _, err := repo.ValidateHTTPURL(settings.GitHubMirror); err != nil {
+			return model.AppSnapshot{}, fmt.Errorf("invalid GitHub mirror URL: %w", err)
+		}
+	}
+	if settings.NavPosition != model.NavTop {
+		settings.NavPosition = model.NavLeft
+	}
 	if settings.CheckIntervalMinutes <= 0 {
 		settings.CheckIntervalMinutes = 60
+	} else if settings.CheckIntervalMinutes < 15 {
+		settings.CheckIntervalMinutes = 15
 	}
-	if err := winutil.SetAutoStart(settings.AutoStart); err != nil {
-		return model.AppSnapshot{}, err
+	settings.CustomStoreRoot = strings.TrimSpace(settings.CustomStoreRoot)
+
+	oldSnap := s.store.StateSnapshot()
+	prevAutoStart := winutil.IsAutoStartEnabled()
+	if settings.AutoStart != prevAutoStart {
+		if err := winutil.SetAutoStart(settings.AutoStart); err != nil {
+			return model.AppSnapshot{}, err
+		}
 	}
 
-	err := s.store.Update(func(st *model.AppState) error {
-		st.Settings = settings
-		return nil
-	})
-	if err != nil {
-		return model.AppSnapshot{}, err
-	}
-
-	if !s.store.Paths().Portable && strings.TrimSpace(settings.CustomStoreRoot) != strings.TrimSpace(oldSnap.Settings.CustomStoreRoot) {
-		if switchErr := s.store.SwitchRoot(strings.TrimSpace(settings.CustomStoreRoot)); switchErr != nil {
+	rootChanged := !s.store.Paths().Portable && settings.CustomStoreRoot != strings.TrimSpace(oldSnap.Settings.CustomStoreRoot)
+	if rootChanged {
+		if switchErr := s.store.SwitchRoot(settings.CustomStoreRoot); switchErr != nil {
+			if settings.AutoStart != prevAutoStart {
+				_ = winutil.SetAutoStart(prevAutoStart)
+			}
 			return model.AppSnapshot{}, switchErr
 		}
-		_ = s.store.Update(func(st *model.AppState) error {
+		guidesDir := s.store.Paths().Guides
+		if err := s.store.Update(func(st *model.AppState) error {
+			st.Settings = settings
+			deployer.SyncAll(st, guidesDir)
+			return nil
+		}); err != nil {
+			return model.AppSnapshot{}, err
+		}
+	} else {
+		if err := s.store.Update(func(st *model.AppState) error {
 			st.Settings = settings
 			return nil
-		})
+		}); err != nil {
+			if settings.AutoStart != prevAutoStart {
+				_ = winutil.SetAutoStart(prevAutoStart)
+			}
+			return model.AppSnapshot{}, err
+		}
 	}
 
 	if s.hooks != nil {
@@ -1511,8 +1856,12 @@ func (s *SkillsService) PickStoreRootFolder() (string, error) {
 	if s.hooks == nil || s.hooks.App == nil {
 		return "", errors.New("dialog runtime not initialized")
 	}
+	title := "选择中央 Skills 库目录"
+	if s.isEnglish() {
+		title = "Select Central Skills Store Folder"
+	}
 	dlg := s.hooks.App.Dialog.OpenFile().
-		SetTitle("选择中央 Skills 库目录").
+		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false)
 	if s.hooks.MainWindow != nil {
@@ -1668,6 +2017,23 @@ func uniqueSkillSlug(existing []model.Skill, base, storeRoot string) string {
 			if _, err := os.Stat(filepath.Join(storeRoot, candidate)); os.IsNotExist(err) {
 				return candidate
 			}
+		}
+		candidate = fmt.Sprintf("%s-%d", base, i)
+	}
+}
+
+func uniqueWorkflowSlug(existing []model.Workflow, base, selfID string) string {
+	used := make(map[string]bool, len(existing))
+	for _, w := range existing {
+		if w.ID != "" && w.ID == selfID {
+			continue
+		}
+		used[strings.ToLower(w.Slug)] = true
+	}
+	candidate := base
+	for i := 2; ; i++ {
+		if !used[strings.ToLower(candidate)] {
+			return candidate
 		}
 		candidate = fmt.Sprintf("%s-%d", base, i)
 	}

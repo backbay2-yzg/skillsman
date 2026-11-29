@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"skillsman/internal/agents"
 	"skillsman/internal/model"
+	"skillsman/internal/skillpkg"
 )
 
 // Store manages the thread-safe persisted AppState and canonical file directories.
@@ -71,29 +73,136 @@ func (s *Store) Update(fn func(state *model.AppState) error) error {
 	return nil
 }
 
-// SwitchRoot relocates the active root paths and reloads or migrates state.
+// SwitchRoot relocates the active root paths and reloads or migrates state safely.
 func (s *Store) SwitchRoot(newCustomRoot string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.paths.Portable {
-		if err := SaveBootstrapCustomRoot(newCustomRoot); err != nil {
-			return err
-		}
+	if s.paths.Portable {
+		return errors.New("cannot change store root in portable mode")
 	}
 
-	root, portable := ResolveRoot(newCustomRoot)
+	trimmed := strings.TrimSpace(newCustomRoot)
+	root, portable := ResolveRootTarget(trimmed)
+	if absRoot, err := filepath.Abs(root); err == nil {
+		root = absRoot
+	}
 	newPaths, err := BuildPaths(root, portable)
 	if err != nil {
 		return err
 	}
-	s.paths = newPaths
-	s.state.Settings.CustomStoreRoot = newCustomRoot
 
-	if _, err := os.Stat(newPaths.State); errors.Is(err, os.ErrNotExist) {
-		return s.saveLocked()
+	if _, statErr := os.Stat(newPaths.State); errors.Is(statErr, os.ErrNotExist) {
+		nextState := cloneState(s.state)
+		if !strings.EqualFold(filepath.Clean(s.paths.Root), filepath.Clean(newPaths.Root)) {
+			if err := migrateStoreAssets(s.paths, newPaths); err != nil {
+				return err
+			}
+			rebaseStatePaths(&nextState, s.paths, newPaths)
+		}
+		nextState.Settings.CustomStoreRoot = trimmed
+		if err := saveStateToPath(newPaths.State, &nextState); err != nil {
+			return err
+		}
+		if err := SaveBootstrapCustomRoot(trimmed); err != nil {
+			_ = os.Remove(newPaths.State)
+			return err
+		}
+		s.paths = newPaths
+		s.state = nextState
+		return nil
+	} else if statErr != nil {
+		return statErr
 	}
-	return s.loadLocked()
+
+	loaded, err := readStateFile(newPaths.State)
+	if err != nil {
+		return err
+	}
+	mergeMissingBuiltinAgents(&loaded)
+	normalizeState(&loaded)
+	loaded.Settings.CustomStoreRoot = trimmed
+
+	if err := saveStateToPath(newPaths.State, &loaded); err != nil {
+		return err
+	}
+	if err := SaveBootstrapCustomRoot(trimmed); err != nil {
+		return err
+	}
+	s.paths = newPaths
+	s.state = loaded
+	return nil
+}
+
+func readStateFile(statePath string) (model.AppState, error) {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		return model.AppState{}, err
+	}
+	var loaded model.AppState
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return model.AppState{}, err
+	}
+	normalizeState(&loaded)
+	return loaded, nil
+}
+
+func migrateStoreAssets(oldPaths, newPaths Paths) error {
+	pairs := [][2]string{
+		{oldPaths.Store, newPaths.Store},
+		{oldPaths.Repos, newPaths.Repos},
+		{oldPaths.Guides, newPaths.Guides},
+		{oldPaths.Backups, newPaths.Backups},
+	}
+	for _, pair := range pairs {
+		src, dst := pair[0], pair[1]
+		if src == "" || dst == "" || strings.EqualFold(filepath.Clean(src), filepath.Clean(dst)) {
+			continue
+		}
+		st, err := os.Stat(src)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil || len(entries) == 0 {
+			continue
+		}
+		if err := skillpkg.CopyDir(src, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rebasePath(p, oldBase, newBase string) string {
+	if p == "" || oldBase == "" || newBase == "" {
+		return p
+	}
+	cleanP := filepath.Clean(p)
+	cleanOld := filepath.Clean(oldBase)
+	if strings.EqualFold(cleanP, cleanOld) {
+		return filepath.Clean(newBase)
+	}
+	prefix := cleanOld + string(filepath.Separator)
+	if strings.HasPrefix(strings.ToLower(cleanP), strings.ToLower(prefix)) {
+		rel := cleanP[len(prefix):]
+		return filepath.Join(newBase, rel)
+	}
+	return p
+}
+
+func rebaseStatePaths(st *model.AppState, oldPaths, newPaths Paths) {
+	for i := range st.Skills {
+		st.Skills[i].StorePath = rebasePath(st.Skills[i].StorePath, oldPaths.Store, newPaths.Store)
+	}
+	for i := range st.Repos {
+		st.Repos[i].CachePath = rebasePath(st.Repos[i].CachePath, oldPaths.Repos, newPaths.Repos)
+	}
+	for k, rec := range st.Deployments {
+		rec.SourceStorePath = rebasePath(rec.SourceStorePath, oldPaths.Store, newPaths.Store)
+		rec.SourceStorePath = rebasePath(rec.SourceStorePath, oldPaths.Guides, newPaths.Guides)
+		st.Deployments[k] = rec
+	}
 }
 
 func (s *Store) loadOrInit() error {
@@ -117,42 +226,25 @@ func (s *Store) loadOrInit() error {
 }
 
 func (s *Store) loadLocked() error {
-	data, err := os.ReadFile(s.paths.State)
+	loaded, err := readStateFile(s.paths.State)
 	if err != nil {
 		return err
 	}
-	var loaded model.AppState
-	if err := json.Unmarshal(data, &loaded); err != nil {
-		return err
-	}
-	normalizeState(&loaded)
 	s.state = loaded
 	return nil
 }
 
+func saveStateToPath(statePath string, st *model.AppState) error {
+	normalizeState(st)
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(statePath, data, 0644)
+}
+
 func (s *Store) saveLocked() error {
-	normalizeState(&s.state)
-	data, err := json.MarshalIndent(s.state, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmpPath := s.paths.State + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, s.paths.State)
+	return saveStateToPath(s.paths.State, &s.state)
 }
 
 func defaultInitialState() model.AppState {
@@ -228,6 +320,7 @@ func defaultInitialState() model.AppState {
 			Theme:                model.ThemeSystem,
 			FollowSystemAccent:   true,
 			Language:             model.LangZhCN,
+			NavPosition:          model.NavLeft,
 			CloseToTray:          true,
 			AutoStart:            false,
 			AutoCheckUpdates:     true,
@@ -369,6 +462,9 @@ func normalizeState(st *model.AppState) {
 	}
 	if st.Settings.Language == "" {
 		st.Settings.Language = model.LangZhCN
+	}
+	if st.Settings.NavPosition != model.NavTop {
+		st.Settings.NavPosition = model.NavLeft
 	}
 	if st.Settings.CheckIntervalMinutes <= 0 {
 		st.Settings.CheckIntervalMinutes = 60

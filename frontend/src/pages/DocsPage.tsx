@@ -1,18 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
-  BookMarked,
   Check,
-  CheckCircle2,
-  Compass,
+  ChevronDown,
   Copy,
-  Cpu,
   ExternalLink,
   Eye,
   Grid3X3,
-  Layers,
   Lightbulb,
-  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -26,41 +22,93 @@ import {
   PRACTICE_SKILL_TAG,
   SKILL_TEMPLATES,
   type AppNavTarget,
+  type DocBlock,
+  type DocChapter,
+  type DocChapterId,
   type DocLocale,
   type DocTab,
+  type FeatureModuleDoc,
+  type LocalizedDocs,
+  type MechanismSection,
 } from '../data/docs/index.ts';
 import { useApp, type NavTab } from '../context/AppContext';
-import {
-  Badge,
-  PageHeader,
-  SegmentedControl,
-  SettingsExpander,
-} from '../components/FluentUI';
+import { formatDeployMode } from '../i18n/translations';
+import { Badge, PageHeader } from '../components/FluentUI';
 
-const PROGRESS_STORAGE_KEY = 'skillsman.docs.progress.v1';
+function matchesQuery(text: string, q: string): boolean {
+  if (!q) return true;
+  return text.toLowerCase().includes(q);
+}
 
-function loadSavedProgress(): string[] {
-  try {
-    const raw = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
+function getModuleSearchText(m: FeatureModuleDoc): string {
+  return `${m.title} ${m.summary} ${m.controls.map((c) => `${c.name} ${c.desc}`).join(' ')} ${m.tip ?? ''}`;
+}
+
+function getMechanismSearchText(m: MechanismSection): string {
+  const tableText = m.table
+    ? `${m.table.headers.join(' ')} ${m.table.rows.map((r) => r.join(' ')).join(' ')}`
+    : '';
+  return `${m.badge} ${m.title} ${m.summary} ${m.paragraphs.join(' ')} ${(m.bullets ?? []).join(' ')} ${tableText} ${m.codeBlock?.code ?? ''}`;
+}
+
+function getBlockSearchText(block: DocBlock, locale: DocLocale): string {
+  switch (block.kind) {
+    case 'flow':
+      return `${block.title ?? ''} ${block.nodes.map((n) => `${n.title} ${n.desc}`).join(' ')}`;
+    case 'concepts':
+      return `${block.title ?? ''} ${block.items.map((i) => `${i.title} ${i.analogy} ${i.desc}`).join(' ')}`;
+    case 'goals':
+      return `${block.title} ${block.items.map((i) => `${i.title} ${i.desc}`).join(' ')}`;
+    case 'sandbox':
+      return 'sandbox demo skill 沙盒 练习 示例';
+    case 'steps':
+      return `${block.title ?? ''} ${block.items.map((s) => `${s.title} ${s.desc} ${s.uiPath ?? ''} ${s.tip ?? ''}`).join(' ')}`;
+    case 'callout':
+      return `${block.title} ${block.body}`;
+    case 'scope-explorer':
+      return `${block.title ?? ''} ${block.subtitle ?? ''} ${block.layers.map((l) => `${l.badge} ${l.title} ${l.pathHint} ${l.meaning} ${l.whenToUse} ${l.ruleSummary}`).join(' ')}`;
+    case 'legend':
+      return `${block.title} ${block.subtitle ?? ''} ${block.items.map((i) => `${i.label} ${i.meaning} ${i.clickAction}`).join(' ')}`;
+    case 'table':
+      return `${block.title ?? ''} ${block.subtitle ?? ''} ${block.headers.join(' ')} ${block.rows.map((r) => r.join(' ')).join(' ')}`;
+    case 'topics':
+      return block.items
+        .map((t) => `${t.title} ${t.desc} ${(t.bullets ?? []).join(' ')} ${t.tip ?? ''}`)
+        .join(' ');
+    case 'details':
+      return `${block.title} ${block.bullets.join(' ')}`;
+    case 'templates':
+      return `${block.title} ${block.subtitle ?? ''} ${SKILL_TEMPLATES.map((tpl) =>
+        `${locale === 'en-US' ? tpl.titleEn : tpl.titleZh} ${locale === 'en-US' ? tpl.descEn : tpl.descZh} ${tpl.code}`
+      ).join(' ')}`;
+    case 'modules':
+      return block.items.map(getModuleSearchText).join(' ');
+    case 'agents-table':
+      return `${block.headers.join(' ')} ${BUILTIN_AGENTS_DOC.map(
+        (a) =>
+          `${a.name} ${a.userSkillsDir} ${a.projectSkillsRelDir} ${
+            locale === 'en-US' ? a.detectNotesEn : a.detectNotesZh
+          }`
+      ).join(' ')}`;
+    case 'mechanisms':
+      return block.items.map(getMechanismSearchText).join(' ');
   }
 }
 
-function saveProgressIds(ids: Set<string>) {
-  try {
-    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(Array.from(ids)));
-  } catch {
-    // Ignore storage errors in restricted WebView environments
-  }
+function getChapterSearchText(ch: DocChapter, locale: DocLocale): string {
+  return `${ch.navTitle} ${ch.eyebrow} ${ch.title} ${ch.lead} ${ch.blocks
+    .map((b) => getBlockSearchText(b, locale))
+    .join(' ')}`;
 }
 
-function matchesText(haystack: string, query: string): boolean {
-  if (!query) return true;
-  return haystack.toLowerCase().includes(query);
+function buildSearchResults(doc: LocalizedDocs, q: string) {
+  const groupNameMap = new Map(doc.groups.map((g) => [g.id, g.label]));
+  return doc.chapters
+    .filter((ch) => matchesQuery(getChapterSearchText(ch, doc.locale), q))
+    .map((ch) => ({
+      chapter: ch,
+      groupLabel: groupNameMap.get(ch.group) ?? '',
+    }));
 }
 
 export const DocsPage: React.FC = () => {
@@ -70,15 +118,17 @@ export const DocsPage: React.FC = () => {
   const currentTheme = snapshot?.state.settings.theme ?? 'system';
   const doc = DOCS_DATA[locale];
 
-  const [docTab, setDocTab] = useState<DocTab>('guide');
-  const [route, setRoute] = useState<'trackA' | 'trackB'>('trackA');
-  const [activeScope, setActiveScope] = useState<'store' | 'global' | 'user' | 'project'>('store');
+  const [activeChapterId, setActiveChapterId] = useState<DocChapterId>('welcome');
   const [search, setSearch] = useState('');
-  const [doneCases, setDoneCases] = useState<Set<string>>(() => new Set(loadSavedProgress()));
+  const [searchPickedChapter, setSearchPickedChapter] = useState(false);
+  const [activeScope, setActiveScope] = useState<'store' | 'global' | 'user' | 'project'>('store');
+  const [activeTplId, setActiveTplId] = useState<string>(SKILL_TEMPLATES[0]?.id ?? 'tpl-minimal');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [openingBrowser, setOpeningBrowser] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [highlightedCaseId, setHighlightedCaseId] = useState<string | null>(null);
+
+  const articleTopRef = useRef<HTMLDivElement>(null);
 
   const demoSkill = useMemo(
     () =>
@@ -88,105 +138,78 @@ export const DocsPage: React.FC = () => {
     [snapshot?.state.skills]
   );
 
+  const chapterMap = useMemo(
+    () => new Map(doc.chapters.map((c) => [c.id, c])),
+    [doc.chapters]
+  );
+
+  const orderedChapters = useMemo(() => {
+    const out: DocChapter[] = [];
+    for (const g of doc.groups) {
+      for (const cid of g.chapters) {
+        const ch = chapterMap.get(cid);
+        if (ch) out.push(ch);
+      }
+    }
+    return out;
+  }, [doc.groups, chapterMap]);
+
+  const currentChapter = chapterMap.get(activeChapterId) ?? orderedChapters[0];
+  const currentIndex = orderedChapters.findIndex((c) => c.id === currentChapter.id);
+  const prevChapter = currentIndex > 0 ? orderedChapters[currentIndex - 1] : null;
+  const nextChapter =
+    currentIndex >= 0 && currentIndex < orderedChapters.length - 1
+      ? orderedChapters[currentIndex + 1]
+      : null;
+
   const q = search.trim().toLowerCase();
-
-  const filteredConcepts = useMemo(
-    () =>
-      doc.guide.concepts.filter((c) =>
-        matchesText(
-          `${c.title} ${c.analogy} ${c.summary} ${c.details.join(' ')}`,
-          q
-        )
-      ),
-    [doc.guide.concepts, q]
+  const searchResults = useMemo(
+    () => (q ? buildSearchResults(doc, q) : []),
+    [doc, q]
   );
+  const showingSearchResults = q !== '' && !searchPickedChapter;
 
-  const filteredCases = useMemo(
-    () =>
-      doc.guide.cases.filter((c) =>
-        matchesText(
-          `${c.badge} ${c.title} ${c.scenario} ${c.goal} ${c.steps
-            .map((s) => `${s.title} ${s.detail} ${s.uiPath} ${s.tip ?? ''}`)
-            .join(' ')} ${c.advancedNote.title} ${c.advancedNote.bullets.join(' ')}`,
-          q
-        )
-      ),
-    [doc.guide.cases, q]
-  );
+  const scrollReaderToTop = () => {
+    const mainEl = articleTopRef.current?.closest('main');
+    if (mainEl) {
+      mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
-  const filteredRoles = useMemo(
-    () =>
-      doc.guide.roles.filter((r) =>
-        matchesText(
-          `${r.title} ${r.subtitle} ${r.persona} ${r.outcome} ${r.checklist
-            .map((x) => x.label)
-            .join(' ')}`,
-          q
-        )
-      ),
-    [doc.guide.roles, q]
-  );
+  const goToChapter = (chapterId: DocChapterId, fromSearch = false) => {
+    setActiveChapterId(chapterId);
+    setSearchPickedChapter(fromSearch);
+    window.setTimeout(scrollReaderToTop, 10);
+  };
 
-  const filteredTemplates = useMemo(
-    () =>
-      SKILL_TEMPLATES.filter((tpl) => {
-        const title = locale === 'en-US' ? tpl.titleEn : tpl.titleZh;
-        const desc = locale === 'en-US' ? tpl.descEn : tpl.descZh;
-        return matchesText(`${title} ${desc} ${tpl.code}`, q);
-      }),
-    [locale, q]
-  );
+  const handleSearchChange = (val: string) => {
+    setSearch(val);
+    setSearchPickedChapter(false);
+  };
 
-  const filteredModules = useMemo(
-    () =>
-      doc.features.modules.filter((m) =>
-        matchesText(
-          `${m.badge} ${m.title} ${m.summary} ${m.controls
-            .map((c) => `${c.name} ${c.desc}`)
-            .join(' ')} ${m.tips.join(' ')}`,
-          q
-        )
-      ),
-    [doc.features.modules, q]
-  );
+  const clearSearch = () => {
+    setSearch('');
+    setSearchPickedChapter(false);
+  };
 
-  const filteredAgents = useMemo(
-    () =>
-      BUILTIN_AGENTS_DOC.filter((a) =>
-        matchesText(
-          `${a.name} ${a.userSkillsDir} ${a.projectSkillsRelDir} ${
-            locale === 'en-US' ? a.detectNotesEn : a.detectNotesZh
-          }`,
-          q
-        )
-      ),
-    [locale, q]
-  );
+  const navigateApp = (tab: AppNavTarget) => {
+    setActiveTab(tab as NavTab);
+  };
 
-  const filteredMechanisms = useMemo(
-    () =>
-      doc.features.mechanisms.filter((m) =>
-        matchesText(
-          `${m.badge} ${m.title} ${m.summary} ${m.paragraphs.join(' ')} ${(
-            m.bullets ?? []
-          ).join(' ')} ${m.codeBlock?.code ?? ''}`,
-          q
-        )
-      ),
-    [doc.features.mechanisms, q]
-  );
-
-  const totalCases = doc.guide.cases.length;
-  const doneCount = doc.guide.cases.filter((c) => doneCases.has(c.id)).length;
-  const progressPct = Math.round((doneCount / Math.max(1, totalCases)) * 100);
-
-  const activeScopeObj =
-    doc.guide.scopeLayers.find((l) => l.id === activeScope) ?? doc.guide.scopeLayers[0];
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const handleOpenInBrowser = async () => {
     setOpeningBrowser(true);
+    const launchTab: DocTab = currentChapter.group === 'reference' ? 'features' : 'guide';
     try {
-      await SkillsService.OpenDocsInBrowser(docTab, locale, currentTheme);
+      await SkillsService.OpenDocsInBrowser(launchTab, locale, currentTheme);
       notify(t.docs.openedBrowserToast, 'success');
     } catch (err: any) {
       notify(err?.message || String(err), 'error');
@@ -230,20 +253,6 @@ export const DocsPage: React.FC = () => {
     }
   };
 
-  const toggleCaseDone = (caseId: string, checked: boolean) => {
-    const next = new Set(doneCases);
-    if (checked) next.add(caseId);
-    else next.delete(caseId);
-    setDoneCases(next);
-    saveProgressIds(next);
-  };
-
-  const resetProgress = () => {
-    const next = new Set<string>();
-    setDoneCases(next);
-    saveProgressIds(next);
-  };
-
   const handleCopy = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -258,80 +267,913 @@ export const DocsPage: React.FC = () => {
       document.body.removeChild(ta);
     }
     setCopiedId(id);
-    notify(doc.guide.copiedText, 'success');
+    notify(doc.meta.copiedText, 'success');
     window.setTimeout(() => {
       setCopiedId((cur) => (cur === id ? null : cur));
     }, 1800);
   };
 
-  const jumpToElement = (elId: string) => {
-    const el = document.getElementById(elId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const renderBlock = (block: DocBlock, blockIdx: number) => {
+    switch (block.kind) {
+      case 'flow':
+        return (
+          <section key={blockIdx} className="space-y-4">
+            {block.title && (
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {block.title}
+              </h2>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1fr] items-stretch gap-3">
+              {block.nodes.map((node, idx) => (
+                <React.Fragment key={node.step}>
+                  <div
+                    className="rounded-xl px-4 py-4 flex flex-col gap-1.5 border border-[var(--card-border)]"
+                    style={{ background: 'var(--card-subtle)' }}
+                  >
+                    <span className="text-[11.5px] font-bold tracking-wider text-[var(--accent)]">
+                      {node.step}
+                    </span>
+                    <div className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                      {node.title}
+                    </div>
+                    <p className="text-[13px] leading-[1.65] text-[var(--text-secondary)]">
+                      {node.desc}
+                    </p>
+                  </div>
+                  {idx < block.nodes.length - 1 && (
+                    <div className="hidden md:flex items-center justify-center text-[var(--text-muted)]">
+                      <ArrowRight size={15} />
+                    </div>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'concepts':
+        return (
+          <section key={blockIdx} className="space-y-5">
+            {block.title && (
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {block.title}
+              </h2>
+            )}
+            <div className="space-y-6">
+              {block.items.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="pl-4 border-l-2 space-y-1.5"
+                  style={{ borderColor: 'var(--accent-border)' }}
+                >
+                  <div className="text-[12px] font-medium text-[var(--accent)]">
+                    {item.label} · {item.analogy}
+                  </div>
+                  <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
+                    {item.title}
+                  </h3>
+                  <p className="text-[14.5px] leading-[1.8] text-[var(--text-secondary)]">
+                    {item.desc}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'goals':
+        return (
+          <section key={blockIdx} className="space-y-4">
+            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+              {block.title}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              {block.items.map((goal) => (
+                <button
+                  key={goal.targetChapter}
+                  type="button"
+                  onClick={() => goToChapter(goal.targetChapter)}
+                  className="fluent-card fluent-card-interactive p-4 text-left flex flex-col justify-between gap-4 cursor-pointer group"
+                >
+                  <div className="space-y-1.5">
+                    <div className="text-[14.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                      {goal.title}
+                    </div>
+                    <p className="text-[13px] leading-[1.65] text-[var(--text-secondary)]">
+                      {goal.desc}
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent)]">
+                    <span>{goal.actionLabel}</span>
+                    <ArrowRight size={13} />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'sandbox':
+        return (
+          <section
+            key={blockIdx}
+            className="rounded-xl border px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            style={{
+              borderColor: 'var(--accent-border)',
+              background: 'var(--accent-soft)',
+            }}
+          >
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--accent)]">
+                  <Sparkles size={13} />
+                  {doc.sandbox.badge}
+                </span>
+              </div>
+              <div className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                {doc.sandbox.title}
+              </div>
+              <p className="text-[13px] leading-[1.65] text-[var(--text-secondary)]">
+                {demoSkill ? doc.sandbox.descExists : doc.sandbox.descReady}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
+              {!demoSkill ? (
+                <button
+                  type="button"
+                  disabled={sandboxBusy}
+                  onClick={() => void handleCreateDemo()}
+                  className="fluent-btn fluent-btn-primary"
+                >
+                  <Sparkles size={14} />
+                  {doc.sandbox.createBtn}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openSkillDrawer(demoSkill.id)}
+                    className="fluent-btn"
+                  >
+                    <Eye size={13} className="text-[var(--accent)]" />
+                    {doc.sandbox.openDrawerBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateApp('matrix')}
+                    className="fluent-btn"
+                  >
+                    <Grid3X3 size={13} className="text-[var(--accent)]" />
+                    {doc.sandbox.goMatrixBtn}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sandboxBusy}
+                    onClick={() => void handleCleanupDemo()}
+                    className="fluent-btn text-[var(--danger)]"
+                  >
+                    <Trash2 size={13} />
+                    {doc.sandbox.cleanupBtn}
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        );
+
+      case 'steps':
+        return (
+          <section key={blockIdx} className="space-y-6">
+            {block.title && (
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {block.title}
+              </h2>
+            )}
+            <div>
+              {block.items.map((step, idx) => {
+                const isLast = idx === block.items.length - 1;
+                return (
+                  <div key={idx} className="flex gap-4">
+                    <div className="flex flex-col items-center shrink-0">
+                      <span
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-[12.5px] font-bold shrink-0"
+                        style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+                      >
+                        {idx + 1}
+                      </span>
+                      {!isLast && (
+                        <div className="w-[1px] flex-1 bg-[var(--divider)] my-2" />
+                      )}
+                    </div>
+
+                    <div className={`flex-1 min-w-0 ${isLast ? 'pb-1' : 'pb-8'}`}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
+                          {step.title}
+                        </h3>
+                        {step.uiPath && (
+                          <span className="text-[12px] text-[var(--text-muted)]">
+                            {step.uiPath}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-[14.5px] leading-[1.8] text-[var(--text-secondary)] mt-2">
+                        {step.desc}
+                      </p>
+
+                      {step.targetTab && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => navigateApp(step.targetTab!)}
+                            className="fluent-btn text-[12.5px] py-1 px-3 text-[var(--accent)]"
+                          >
+                            {step.targetLabel || doc.meta.openPageBtn}
+                            <ArrowRight size={13} />
+                          </button>
+                        </div>
+                      )}
+
+                      {step.tip && (
+                        <div
+                          className="mt-3.5 pl-3.5 py-1.5 border-l-2 text-[13.5px] leading-[1.7] text-[var(--text-secondary)] flex items-start gap-2"
+                          style={{ borderColor: 'var(--accent)' }}
+                        >
+                          <Lightbulb
+                            size={14}
+                            className="text-[var(--accent)] shrink-0 mt-1"
+                          />
+                          <span>{step.tip}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+
+      case 'callout': {
+        const toneStyles = {
+          success: {
+            bg: 'var(--success-soft)',
+            border: 'var(--success)',
+            titleColor: 'var(--success)',
+          },
+          info: {
+            bg: 'var(--accent-soft)',
+            border: 'var(--accent)',
+            titleColor: 'var(--accent)',
+          },
+          warning: {
+            bg: 'var(--warning-soft)',
+            border: 'var(--warning)',
+            titleColor: 'var(--warning)',
+          },
+        }[block.tone];
+
+        return (
+          <section
+            key={blockIdx}
+            className="rounded-r-lg pl-4 pr-5 py-3.5 border-l-[3px] space-y-1"
+            style={{
+              background: toneStyles.bg,
+              borderColor: toneStyles.border,
+            }}
+          >
+            <div
+              className="text-[14px] font-semibold"
+              style={{ color: toneStyles.titleColor }}
+            >
+              {block.title}
+            </div>
+            <p className="text-[14px] leading-[1.75] text-[var(--text-primary)]">
+              {block.body}
+            </p>
+          </section>
+        );
+      }
+
+      case 'scope-explorer': {
+        const activeLayer =
+          block.layers.find((l) => l.id === activeScope) ?? block.layers[0];
+        return (
+          <section key={blockIdx} className="space-y-4">
+            {block.title && (
+              <div>
+                <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                  {block.title}
+                </h2>
+                {block.subtitle && (
+                  <p className="text-[13.5px] text-[var(--text-secondary)] mt-1">
+                    {block.subtitle}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {block.layers.map((layer) => {
+                const isActive = layer.id === activeLayer.id;
+                return (
+                  <button
+                    key={layer.id}
+                    type="button"
+                    onClick={() => setActiveScope(layer.id)}
+                    className="rounded-lg p-3.5 text-left border transition-colors cursor-pointer"
+                    style={
+                      isActive
+                        ? {
+                            background: 'var(--accent-soft)',
+                            borderColor: 'var(--accent)',
+                          }
+                        : {
+                            background: 'var(--card-bg)',
+                            borderColor: 'var(--card-border)',
+                          }
+                    }
+                  >
+                    <div
+                      className="text-[11px] font-semibold"
+                      style={{
+                        color: isActive ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {layer.badge}
+                    </div>
+                    <div className="text-[13.5px] font-semibold text-[var(--text-primary)] mt-1">
+                      {layer.title}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="fluent-card p-5 space-y-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge tone="accent">{activeLayer.badge}</Badge>
+                <span className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  {activeLayer.title}
+                </span>
+                <code className="text-[12px] font-mono px-2 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)] text-[var(--text-secondary)]">
+                  {activeLayer.pathHint}
+                </code>
+              </div>
+              <p className="text-[14.5px] leading-[1.75] text-[var(--text-secondary)]">
+                {activeLayer.meaning}
+              </p>
+              <p className="text-[14px] leading-[1.7] text-[var(--text-primary)]">
+                <span className="font-semibold text-[var(--accent)]">
+                  {doc.meta.scopeWhenPrefix}
+                </span>
+                {activeLayer.whenToUse}
+              </p>
+              <p className="text-[13px] leading-[1.65] text-[var(--text-muted)]">
+                {activeLayer.ruleSummary}
+              </p>
+            </div>
+          </section>
+        );
+      }
+
+      case 'legend':
+        return (
+          <section key={blockIdx} className="space-y-4">
+            <div>
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {block.title}
+              </h2>
+              {block.subtitle && (
+                <p className="text-[13.5px] text-[var(--text-secondary)] mt-1">
+                  {block.subtitle}
+                </p>
+              )}
+            </div>
+            <div className="divide-y divide-[var(--divider)] border-y border-[var(--divider)]">
+              {block.items.map((item) => (
+                <div
+                  key={item.id}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-start gap-2.5 sm:gap-4"
+                >
+                  <div className="sm:w-[108px] shrink-0 pt-0.5">
+                    <Badge tone={item.tone}>{item.label}</Badge>
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="text-[14px] leading-[1.7] text-[var(--text-primary)]">
+                      {item.meaning}
+                    </div>
+                    <div className="text-[13px] leading-[1.6] text-[var(--text-muted)]">
+                      {item.clickAction}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'table':
+        return (
+          <section key={blockIdx} className="space-y-3.5">
+            {block.title && (
+              <div>
+                <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                  {block.title}
+                </h2>
+                {block.subtitle && (
+                  <p className="text-[13.5px] text-[var(--text-secondary)] mt-1">
+                    {block.subtitle}
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="rounded-lg border border-[var(--card-border)] overflow-x-auto bg-[var(--card-bg)]">
+              <table className="w-full border-collapse text-[13.5px]">
+                <thead>
+                  <tr
+                    className="border-b border-[var(--divider)]"
+                    style={{ background: 'var(--card-subtle)' }}
+                  >
+                    {block.headers.map((h) => (
+                      <th
+                        key={h}
+                        className="text-left px-4 py-3 font-semibold text-[var(--text-primary)] whitespace-nowrap"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, ri) => (
+                    <tr
+                      key={ri}
+                      className="border-b border-[var(--divider)] last:border-b-0"
+                    >
+                      {row.map((cell, ci) => (
+                        <td
+                          key={ci}
+                          className={`px-4 py-3 align-top leading-[1.65] ${
+                            ci === 0
+                              ? 'font-medium text-[var(--text-primary)] whitespace-nowrap'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+
+      case 'topics':
+        return (
+          <section key={blockIdx} className="divide-y divide-[var(--divider)]">
+            {block.items.map((topic) => (
+              <div key={topic.id} className="py-7 first:pt-0 last:pb-0 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                    {topic.title}
+                  </h2>
+                  {topic.targetTab && (
+                    <button
+                      type="button"
+                      onClick={() => navigateApp(topic.targetTab!)}
+                      className="fluent-btn text-[12px] py-1 px-2.5 text-[var(--accent)] shrink-0"
+                    >
+                      {topic.targetLabel || doc.meta.openPageBtn}
+                      <ArrowRight size={12} />
+                    </button>
+                  )}
+                </div>
+                <p className="text-[14.5px] leading-[1.8] text-[var(--text-secondary)]">
+                  {topic.desc}
+                </p>
+                {topic.bullets && topic.bullets.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-1.5 text-[14px] leading-[1.75] text-[var(--text-secondary)]">
+                    {topic.bullets.map((b, i) => (
+                      <li key={i}>{b}</li>
+                    ))}
+                  </ul>
+                )}
+                {topic.tip && (
+                  <div
+                    className="pl-3.5 py-1.5 border-l-2 text-[13.5px] leading-[1.7] text-[var(--text-secondary)] flex items-start gap-2"
+                    style={{ borderColor: 'var(--accent)' }}
+                  >
+                    <Lightbulb
+                      size={14}
+                      className="text-[var(--accent)] shrink-0 mt-1"
+                    />
+                    <span>{topic.tip}</span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </section>
+        );
+
+      case 'details': {
+        const isOpen = q !== '' || expandedIds.has(`details-${currentChapter.id}-${blockIdx}`);
+        return (
+          <section
+            key={blockIdx}
+            className="rounded-lg border border-[var(--card-border)] bg-[var(--card-bg)] overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => toggleExpand(`details-${currentChapter.id}-${blockIdx}`)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--card-subtle)] transition-colors"
+            >
+              <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                {block.title}
+              </span>
+              <ChevronDown
+                size={15}
+                className={`text-[var(--text-secondary)] shrink-0 transition-transform duration-150 ${
+                  isOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {isOpen && (
+              <div className="px-4 py-3.5 border-t border-[var(--divider)] bg-[var(--card-subtle)]">
+                <ul className="list-disc pl-5 space-y-1.5 text-[13.5px] leading-[1.75] text-[var(--text-secondary)]">
+                  {block.bullets.map((b, i) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        );
+      }
+
+      case 'templates': {
+        const activeTpl =
+          SKILL_TEMPLATES.find((tpl) => tpl.id === activeTplId) ?? SKILL_TEMPLATES[0];
+        const tplDesc = locale === 'en-US' ? activeTpl.descEn : activeTpl.descZh;
+        const copied = copiedId === activeTpl.id;
+        return (
+          <section key={blockIdx} className="space-y-4">
+            <div>
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                {block.title}
+              </h2>
+              {block.subtitle && (
+                <p className="text-[13.5px] text-[var(--text-secondary)] mt-1">
+                  {block.subtitle}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SKILL_TEMPLATES.map((tpl) => {
+                  const selected = tpl.id === activeTpl.id;
+                  const title = locale === 'en-US' ? tpl.titleEn : tpl.titleZh;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => setActiveTplId(tpl.id)}
+                      className="px-3 py-1.5 rounded-md text-[12.5px] font-medium border transition-colors cursor-pointer"
+                      style={
+                        selected
+                          ? {
+                              background: 'var(--accent-soft)',
+                              color: 'var(--accent)',
+                              borderColor: 'var(--accent-border)',
+                            }
+                          : {
+                              background: 'var(--card-bg)',
+                              color: 'var(--text-secondary)',
+                              borderColor: 'var(--card-border)',
+                            }
+                      }
+                    >
+                      {title}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleCopy(activeTpl.id, activeTpl.code)}
+                className="fluent-btn fluent-btn-primary text-[12.5px] py-1.5 px-3"
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+                {copied ? doc.meta.copiedText : doc.meta.copyBtn}
+              </button>
+            </div>
+
+            <p className="text-[13.5px] text-[var(--text-secondary)]">{tplDesc}</p>
+
+            <pre
+              className="p-4 rounded-lg border border-[var(--card-border)] font-mono text-[12.5px] leading-[1.65] overflow-x-auto select-text text-[var(--text-primary)]"
+              style={{ background: 'var(--card-subtle)', userSelect: 'text' }}
+            >
+              {activeTpl.code}
+            </pre>
+          </section>
+        );
+      }
+
+      case 'modules':
+        return (
+          <section
+            key={blockIdx}
+            className="divide-y divide-[var(--divider)] border-y border-[var(--divider)]"
+          >
+            {block.items.map((m) => {
+              const matchedBySearch = q !== '' && matchesQuery(getModuleSearchText(m), q);
+              const isOpen = expandedIds.has(m.id) || matchedBySearch;
+              return (
+                <div key={m.id} className="py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(m.id)}
+                      className="flex-1 min-w-[220px] text-left cursor-pointer group space-y-1"
+                    >
+                      <div className="text-[15.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {m.title}
+                      </div>
+                      <p className="text-[13.5px] leading-[1.65] text-[var(--text-secondary)]">
+                        {m.summary}
+                      </p>
+                    </button>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigateApp(m.navTab)}
+                        className="fluent-btn text-[12px] py-1 px-2.5"
+                      >
+                        {doc.meta.openPageBtn}
+                        <ArrowRight size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(m.id)}
+                        className="fluent-btn text-[12px] py-1 px-2.5 text-[var(--text-secondary)]"
+                      >
+                        <span>
+                          {isOpen ? doc.meta.collapseDetails : doc.meta.expandDetails}
+                        </span>
+                        <ChevronDown
+                          size={13}
+                          className={`transition-transform duration-150 ${
+                            isOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="mt-4 pt-3.5 border-t border-[var(--divider)] space-y-3">
+                      <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
+                        {m.controls.map((ctrl, idx) => (
+                          <div key={idx} className="space-y-0.5">
+                            <dt className="text-[13px] font-semibold text-[var(--text-primary)]">
+                              {ctrl.name}
+                            </dt>
+                            <dd className="text-[13px] leading-[1.65] text-[var(--text-secondary)]">
+                              {ctrl.desc}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {m.tip && (
+                        <div
+                          className="pl-3.5 py-1 border-l-2 text-[13px] leading-[1.65] text-[var(--text-secondary)]"
+                          style={{ borderColor: 'var(--accent)' }}
+                        >
+                          <strong className="text-[var(--text-primary)]">
+                            {doc.meta.tipPrefix}
+                          </strong>
+                          {m.tip}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        );
+
+      case 'agents-table':
+        return (
+          <section key={blockIdx}>
+            <div className="rounded-lg border border-[var(--card-border)] overflow-x-auto bg-[var(--card-bg)]">
+              <table className="w-full border-collapse text-[13px]">
+                <thead>
+                  <tr
+                    className="border-b border-[var(--divider)]"
+                    style={{ background: 'var(--card-subtle)' }}
+                  >
+                    {block.headers.map((h) => (
+                      <th
+                        key={h}
+                        className="text-left px-3.5 py-3 font-semibold text-[var(--text-primary)] whitespace-nowrap"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {BUILTIN_AGENTS_DOC.map((a) => (
+                    <tr
+                      key={a.id}
+                      className="border-b border-[var(--divider)] last:border-b-0"
+                    >
+                      <td className="px-3.5 py-3 font-semibold whitespace-nowrap text-[var(--text-primary)]">
+                        {a.name}
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <code className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)]">
+                          {a.userSkillsDir}
+                        </code>
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <code className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)]">
+                          {a.projectSkillsRelDir}
+                        </code>
+                      </td>
+                      <td className="px-3.5 py-3">
+                        <Badge tone="neutral">{formatDeployMode(a.defaultMode, t)}</Badge>
+                      </td>
+                      <td className="px-3.5 py-3 text-[var(--text-secondary)] leading-[1.6]">
+                        {locale === 'en-US' ? a.detectNotesEn : a.detectNotesZh}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+
+      case 'mechanisms':
+        return (
+          <section
+            key={blockIdx}
+            className="divide-y divide-[var(--divider)] border-y border-[var(--divider)]"
+          >
+            {block.items.map((mech) => {
+              const matchedBySearch = q !== '' && matchesQuery(getMechanismSearchText(mech), q);
+              const isOpen = expandedIds.has(mech.id) || matchedBySearch;
+              const copied = copiedId === mech.id;
+              return (
+                <div key={mech.id} className="py-4">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpand(mech.id)}
+                    className="w-full flex items-start justify-between gap-4 text-left cursor-pointer group"
+                  >
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[11.5px] font-semibold text-[var(--accent)]">
+                          {mech.badge}
+                        </span>
+                        <span className="text-[15.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                          {mech.title}
+                        </span>
+                      </div>
+                      <p className="text-[13.5px] leading-[1.65] text-[var(--text-secondary)]">
+                        {mech.summary}
+                      </p>
+                    </div>
+                    <ChevronDown
+                      size={16}
+                      className={`text-[var(--text-secondary)] shrink-0 mt-1 transition-transform duration-150 ${
+                        isOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {isOpen && (
+                    <div className="mt-4 pt-3.5 border-t border-[var(--divider)] space-y-3.5">
+                      {mech.paragraphs.map((p, idx) => (
+                        <p
+                          key={idx}
+                          className="text-[14px] leading-[1.75] text-[var(--text-secondary)]"
+                        >
+                          {p}
+                        </p>
+                      ))}
+
+                      {mech.bullets && mech.bullets.length > 0 && (
+                        <ul className="list-disc pl-5 space-y-1.5 text-[13.5px] leading-[1.75] text-[var(--text-secondary)]">
+                          {mech.bullets.map((b, idx) => (
+                            <li key={idx}>{b}</li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {mech.table && (
+                        <div className="rounded-lg border border-[var(--card-border)] overflow-x-auto bg-[var(--card-bg)]">
+                          <table className="w-full border-collapse text-[13px]">
+                            <thead>
+                              <tr
+                                className="border-b border-[var(--divider)]"
+                                style={{ background: 'var(--card-subtle)' }}
+                              >
+                                {mech.table.headers.map((h) => (
+                                  <th
+                                    key={h}
+                                    className="text-left px-3.5 py-2.5 font-semibold text-[var(--text-primary)]"
+                                  >
+                                    {h}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {mech.table.rows.map((r, ri) => (
+                                <tr
+                                  key={ri}
+                                  className="border-b border-[var(--divider)] last:border-b-0"
+                                >
+                                  {r.map((col, ci) => (
+                                    <td
+                                      key={ci}
+                                      className="px-3.5 py-2.5 align-top leading-[1.65] text-[var(--text-secondary)]"
+                                    >
+                                      {col}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {mech.codeBlock && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-medium text-[var(--text-muted)]">
+                              {mech.codeBlock.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(mech.id, mech.codeBlock!.code)}
+                              className="fluent-btn text-[12px] py-1 px-2.5"
+                            >
+                              {copied ? <Check size={12} /> : <Copy size={12} />}
+                              {copied ? doc.meta.copiedText : doc.meta.copyBtn}
+                            </button>
+                          </div>
+                          <pre
+                            className="p-3.5 rounded-lg border border-[var(--card-border)] font-mono text-[12.5px] leading-[1.6] overflow-x-auto select-text text-[var(--text-primary)]"
+                            style={{ background: 'var(--card-subtle)', userSelect: 'text' }}
+                          >
+                            {mech.codeBlock.code}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        );
     }
   };
 
-  const jumpToCase = (caseId: string) => {
-    setRoute('trackA');
-    setHighlightedCaseId(caseId);
-    window.setTimeout(() => {
-      jumpToElement(caseId);
-    }, 40);
-    window.setTimeout(() => {
-      setHighlightedCaseId((cur) => (cur === caseId ? null : cur));
-    }, 1800);
-  };
-
-  const navigateApp = (tab: AppNavTarget) => {
-    setActiveTab(tab as NavTab);
-  };
-
-  const guideNoResults =
-    docTab === 'guide' &&
-    q !== '' &&
-    filteredConcepts.length === 0 &&
-    filteredCases.length === 0 &&
-    filteredRoles.length === 0 &&
-    filteredTemplates.length === 0;
-
-  const featuresNoResults =
-    docTab === 'features' &&
-    q !== '' &&
-    filteredModules.length === 0 &&
-    filteredAgents.length === 0 &&
-    filteredMechanisms.length === 0;
-
   return (
-    <div className="space-y-5 max-w-6xl">
+    <div ref={articleTopRef} className="max-w-6xl">
       <PageHeader
-        title={t.docs.title}
-        subtitle={t.docs.subtitle}
+        title={doc.meta.pageTitle}
+        subtitle={doc.meta.pageSubtitle}
         actions={
-          <>
-            <SegmentedControl
-              value={docTab}
-              onChange={(val) => setDocTab(val as DocTab)}
-              options={[
-                { value: 'guide', label: doc.hero.tabGuide },
-                { value: 'features', label: doc.hero.tabFeatures },
-              ]}
-            />
-            <button
-              type="button"
-              disabled={openingBrowser}
-              onClick={() => void handleOpenInBrowser()}
-              className="fluent-btn fluent-btn-primary"
-            >
-              <ExternalLink size={14} />
-              {doc.hero.openBrowserBtn}
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={openingBrowser}
+            onClick={() => void handleOpenInBrowser()}
+            className="fluent-btn"
+          >
+            <ExternalLink size={14} />
+            {doc.meta.openBrowserBtn}
+          </button>
         }
       />
 
-      {/* Search & Progress Toolbar */}
-      <div className="fluent-card p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[240px]">
+      {/* Narrow Screen Compact Search & Chapter Selector */}
+      <div className="lg:hidden mb-6 space-y-2.5">
+        <div className="relative">
           <Search
             size={14}
             className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
@@ -339,837 +1181,275 @@ export const DocsPage: React.FC = () => {
           <input
             type="text"
             className="fluent-input w-full pl-8 pr-8"
-            placeholder={doc.hero.searchPlaceholder}
+            placeholder={doc.meta.searchPlaceholder}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
           />
           {search && (
             <button
               type="button"
-              onClick={() => setSearch('')}
+              onClick={clearSearch}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              title={doc.ui.clearSearch}
+              title={doc.meta.clearSearch}
             >
               <X size={13} />
             </button>
           )}
         </div>
 
-        {docTab === 'guide' && (
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              {doc.hero.progressLabel}:{' '}
-              <strong className="text-[var(--text-primary)]">
-                {doneCount} / {totalCases}
-              </strong>{' '}
-              ({progressPct}%)
-            </span>
-            <div className="w-[120px] h-2 rounded-full bg-[var(--card-subtle)] border border-[var(--card-border)] overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-200"
-                style={{ width: `${progressPct}%`, background: 'var(--accent)' }}
-              />
-            </div>
-            {doneCount > 0 && (
+        <label className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+          <span className="shrink-0">{doc.meta.tocSelectLabel}:</span>
+          <select
+            className="fluent-input flex-1"
+            value={currentChapter.id}
+            onChange={(e) => goToChapter(e.target.value as DocChapterId)}
+          >
+            {doc.groups.map((g) => (
+              <optgroup key={g.id} label={g.label}>
+                {g.chapters.map((cid) => {
+                  const ch = chapterMap.get(cid);
+                  if (!ch) return null;
+                  return (
+                    <option key={cid} value={cid}>
+                      {ch.navTitle}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {/* Main Two-Column Reading Shell */}
+      <div className="flex flex-col lg:flex-row items-start gap-8 lg:gap-12">
+        {/* Lightweight Desktop TOC Sidebar */}
+        <aside className="hidden lg:block w-[232px] shrink-0 sticky top-0 max-h-[calc(100vh-140px)] overflow-y-auto fluent-scroll pr-5 border-r border-[var(--divider)]">
+          <div className="relative mb-6">
+            <Search
+              size={13}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none"
+            />
+            <input
+              type="text"
+              className="fluent-input w-full pl-7 pr-7 py-1.5 text-[12.5px]"
+              placeholder={doc.meta.searchPlaceholder}
+              value={search}
+              onChange={(e) => handleSearchChange(e.target.value)}
+            />
+            {search && (
               <button
                 type="button"
-                onClick={resetProgress}
-                className="fluent-btn text-[12px] py-1 px-2.5"
+                onClick={clearSearch}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                title={doc.meta.clearSearch}
               >
-                <RotateCcw size={12} />
-                {doc.hero.resetProgressBtn}
+                <X size={12} />
               </button>
             )}
           </div>
-        )}
-      </div>
 
-      {(guideNoResults || featuresNoResults) && (
-        <div className="fluent-card p-8 text-center space-y-3">
-          <div className="text-[13.5px] text-[var(--text-secondary)]">
-            {doc.ui.noSearchMatches}
-          </div>
-          <button
-            type="button"
-            onClick={() => setSearch('')}
-            className="fluent-btn fluent-btn-primary"
-          >
-            {doc.ui.clearSearch}
-          </button>
-        </div>
-      )}
-
-      {/* ==================== GUIDE TAB ==================== */}
-      {docTab === 'guide' && !guideNoResults && (
-        <div className="space-y-6">
-          {/* Beginner Practice Sandbox */}
-          <div
-            className="fluent-card p-4 space-y-3"
-            style={{ borderColor: 'var(--accent-border)' }}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge tone="accent">
-                    <Sparkles size={11} />
-                    {doc.sandbox.badge}
-                  </Badge>
-                  <span className="text-[14.5px] font-semibold text-[var(--text-primary)]">
-                    {doc.sandbox.title}
-                  </span>
+          <nav className="space-y-6 pb-4">
+            {doc.groups.map((group) => (
+              <div key={group.id} className="space-y-1">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
+                  {group.label}
                 </div>
-                <p className="text-[12.5px] text-[var(--text-secondary)]">
-                  {demoSkill ? doc.sandbox.descExists : doc.sandbox.descReady}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                {!demoSkill ? (
-                  <button
-                    type="button"
-                    disabled={sandboxBusy}
-                    onClick={() => void handleCreateDemo()}
-                    className="fluent-btn fluent-btn-primary"
-                  >
-                    <Sparkles size={14} />
-                    {doc.sandbox.createBtn}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openSkillDrawer(demoSkill.id)}
-                      className="fluent-btn"
-                    >
-                      <Eye size={13} className="text-[var(--accent)]" />
-                      {doc.sandbox.openDrawerBtn}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('matrix')}
-                      className="fluent-btn"
-                    >
-                      <Grid3X3 size={13} className="text-[var(--accent)]" />
-                      {doc.sandbox.goMatrixBtn}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={sandboxBusy}
-                      onClick={() => void handleCleanupDemo()}
-                      className="fluent-btn text-[var(--danger)]"
-                    >
-                      <Trash2 size={13} />
-                      {doc.sandbox.cleanupBtn}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Lesson 0: Core Concepts */}
-          {filteredConcepts.length > 0 && (
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-[17px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                  <BookMarked size={17} className="text-[var(--accent)]" />
-                  {doc.guide.conceptsTitle}
-                </h2>
-                <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                  {doc.guide.conceptsSubtitle}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {filteredConcepts.map((c) => (
-                  <div key={c.id} className="fluent-card p-4 space-y-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge tone="accent">{c.badge}</Badge>
-                      <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                        {c.title}
-                      </span>
-                    </div>
-                    <div className="text-[12px] font-medium text-[var(--accent)]">
-                      {c.analogy}
-                    </div>
-                    <p className="text-[12.5px] text-[var(--text-secondary)]">
-                      {c.summary}
-                    </p>
-                    <ul className="list-disc pl-4 space-y-1 text-[12px] text-[var(--text-secondary)]">
-                      {c.details.map((d, idx) => (
-                        <li key={idx}>{d}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Interactive 3-Tier Scope Diagram + Matrix Legend */}
-          {!q && (
-            <>
-              <section className="space-y-3">
-                <div>
-                  <h2 className="text-[17px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                    <Layers size={17} className="text-[var(--accent)]" />
-                    {doc.guide.scopeDiagramTitle}
-                  </h2>
-                  <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                    {doc.guide.scopeDiagramSubtitle}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  {doc.guide.scopeLayers.map((layer) => {
-                    const active = layer.id === activeScope;
-                    return (
-                      <button
-                        key={layer.id}
-                        type="button"
-                        onClick={() => setActiveScope(layer.id)}
-                        className="fluent-card p-3.5 text-left cursor-pointer transition-colors"
-                        style={
-                          active
-                            ? {
-                                background: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                              }
-                            : undefined
-                        }
-                      >
-                        <Badge tone={active ? 'accent' : 'neutral'}>{layer.badge}</Badge>
-                        <div className="text-[13px] font-semibold text-[var(--text-primary)] mt-2">
-                          {layer.title}
-                        </div>
-                        <div className="text-[11px] font-mono text-[var(--text-muted)] mt-1 truncate">
-                          {layer.pathHint}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="fluent-card p-4 space-y-1.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone="accent">{activeScopeObj.badge}</Badge>
-                    <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      {activeScopeObj.title}
-                    </span>
-                    <code className="text-[11.5px] font-mono px-2 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)]">
-                      {activeScopeObj.pathHint}
-                    </code>
-                  </div>
-                  <p className="text-[12.5px] text-[var(--text-secondary)]">
-                    {activeScopeObj.meaning}
-                  </p>
-                  <p className="text-[12.5px] text-[var(--text-primary)]">
-                    <span className="text-[var(--accent)] font-semibold">→ </span>
-                    {activeScopeObj.whenToUse}
-                  </p>
-                  <p className="text-[12px] text-[var(--text-muted)]">
-                    {activeScopeObj.ruleSummary}
-                  </p>
-                </div>
-              </section>
-
-              <section className="space-y-3">
-                <div>
-                  <h2 className="text-[17px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                    <Grid3X3 size={17} className="text-[var(--accent)]" />
-                    {doc.guide.matrixLegendTitle}
-                  </h2>
-                  <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                    {doc.guide.matrixLegendSubtitle}
-                  </p>
-                </div>
-
-                <div className="fluent-card p-3.5 space-y-2">
-                  {doc.guide.matrixLegend.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-2.5 rounded-lg border border-[var(--card-border)] flex flex-wrap items-start gap-3"
-                      style={{ background: 'var(--card-subtle)' }}
-                    >
-                      <Badge tone={item.tone} className="min-w-[88px] justify-center">
-                        {item.label}
-                      </Badge>
-                      <div className="flex-1 min-w-[200px]">
-                        <div className="text-[12.5px] text-[var(--text-primary)]">
-                          {item.meaning}
-                        </div>
-                        <div className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                          {item.clickAction}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </>
-          )}
-
-          {/* Dual Route Section: Track A (6 Steps) + Track B (Role Tracks) */}
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <SegmentedControl
-                value={route}
-                onChange={(v) => setRoute(v as 'trackA' | 'trackB')}
-                options={[
-                  { value: 'trackA', label: doc.guide.routeSwitchLabelA },
-                  { value: 'trackB', label: doc.guide.routeSwitchLabelB },
-                ]}
-              />
-              <span className="text-[12.5px] text-[var(--text-secondary)]">
-                {route === 'trackA' ? doc.guide.routeADesc : doc.guide.routeBDesc}
-              </span>
-            </div>
-
-            {(route === 'trackA' || q !== '') && (
-              <div className="space-y-4">
-                {filteredCases.map((c) => {
-                  const done = doneCases.has(c.id);
-                  const isHighlighted = highlightedCaseId === c.id;
+                {group.chapters.map((cid) => {
+                  const ch = chapterMap.get(cid);
+                  if (!ch) return null;
+                  const active = !showingSearchResults && ch.id === currentChapter.id;
                   return (
-                    <div
-                      key={c.id}
-                      id={c.id}
-                      className="fluent-card p-5 space-y-3.5 transition-all"
-                      style={
-                        isHighlighted
-                          ? {
-                              borderColor: 'var(--accent)',
-                              boxShadow: '0 0 0 2px var(--accent-soft)',
-                            }
-                          : undefined
-                      }
+                    <button
+                      key={cid}
+                      type="button"
+                      onClick={() => goToChapter(ch.id, q !== '')}
+                      className={`relative w-full text-left px-2.5 py-1.5 rounded-md text-[13px] leading-snug transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[var(--accent)] font-semibold bg-[var(--accent-soft)]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--card-subtle)]'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <Badge tone="accent">{c.badge}</Badge>
-                            <Badge tone="neutral">{c.duration}</Badge>
-                            {done && (
-                              <Badge tone="success">
-                                <CheckCircle2 size={11} />
-                                {doc.guide.doneBadge}
-                              </Badge>
-                            )}
-                          </div>
-                          <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
-                            {c.title}
-                          </h3>
-                        </div>
-
-                        <label className="fluent-btn text-[12px] py-1.5 px-3 select-none">
-                          <input
-                            type="checkbox"
-                            className="accent-[var(--accent)]"
-                            checked={done}
-                            onChange={(e) => toggleCaseDone(c.id, e.target.checked)}
-                          />
-                          <span>{doc.guide.doneCheckboxLabel}</span>
-                        </label>
-                      </div>
-
-                      <div
-                        className="p-3 rounded-lg border border-[var(--card-border)] space-y-1 text-[12.5px]"
-                        style={{ background: 'var(--card-subtle)' }}
-                      >
-                        <div className="text-[var(--text-primary)]">
-                          <strong>{t.docs.scenarioLabel} </strong>
-                          {c.scenario}
-                        </div>
-                        <div className="text-[var(--text-secondary)]">
-                          <strong>{t.docs.goalLabel} </strong>
-                          {c.goal}
-                        </div>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        {c.steps.map((step, idx) => (
-                          <div
-                            key={idx}
-                            className="p-3.5 rounded-lg border border-[var(--card-border)] flex items-start gap-3"
-                            style={{ background: 'var(--card-subtle)' }}
-                          >
-                            <span
-                              className="w-6 h-6 rounded-full flex items-center justify-center text-[12px] font-bold shrink-0 mt-0.5"
-                              style={{ background: 'var(--accent)', color: '#ffffff' }}
-                            >
-                              {idx + 1}
-                            </span>
-                            <div className="flex-1 min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                                  {step.title}
-                                </span>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <Badge tone="neutral">{step.uiPath}</Badge>
-                                  {step.targetTab && (
-                                    <button
-                                      type="button"
-                                      onClick={() => navigateApp(step.targetTab!)}
-                                      className="fluent-btn text-[11.5px] py-0.5 px-2.5 text-[var(--accent)]"
-                                    >
-                                      {step.targetLabel || t.docs.goPracticeBtn}
-                                      <ArrowRight size={12} />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                                {step.detail}
-                              </p>
-                              {step.tip && (
-                                <div
-                                  className="px-3 py-2 rounded-md text-[12px] flex items-start gap-2"
-                                  style={{
-                                    background: 'var(--accent-soft)',
-                                    borderLeft: '3px solid var(--accent)',
-                                  }}
-                                >
-                                  <Lightbulb
-                                    size={14}
-                                    className="text-[var(--accent)] shrink-0 mt-0.5"
-                                  />
-                                  <span className="text-[var(--text-primary)]">{step.tip}</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div
-                        className="px-3.5 py-2.5 rounded-lg text-[12.5px] flex items-start gap-2"
-                        style={{ background: 'var(--success-soft)' }}
-                      >
-                        <CheckCircle2
-                          size={15}
-                          className="text-[var(--success)] shrink-0 mt-0.5"
+                      {active && (
+                        <span
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full"
+                          style={{ background: 'var(--accent)' }}
                         />
-                        <div>
-                          <strong className="text-[var(--success)]">
-                            {doc.guide.verifyLabel}{' '}
-                          </strong>
-                          <span className="text-[var(--text-primary)]">{c.verify}</span>
-                        </div>
-                      </div>
-
-                      <SettingsExpander
-                        icon={<Compass size={15} />}
-                        title={c.advancedNote.title}
-                      >
-                        <ul className="list-disc pl-5 space-y-1 text-[12.5px] text-[var(--text-secondary)]">
-                          {c.advancedNote.bullets.map((b, i) => (
-                            <li key={i}>{b}</li>
-                          ))}
-                        </ul>
-                      </SettingsExpander>
-                    </div>
+                      )}
+                      <span className="block truncate">{ch.navTitle}</span>
+                    </button>
                   );
                 })}
               </div>
-            )}
+            ))}
+          </nav>
+        </aside>
 
-            {(route === 'trackB' || q !== '') && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-                {filteredRoles.map((r) => (
-                  <div
-                    key={r.id}
-                    className="fluent-card p-4 flex flex-col justify-between gap-4"
+        {/* Centered Spacious Reading Canvas */}
+        <div className="flex-1 min-w-0 w-full">
+          <article className="max-w-[740px] mx-auto pb-16 select-text">
+            {showingSearchResults ? (
+              <div className="space-y-6">
+                <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--divider)]">
+                  <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+                    {doc.meta.searchResultsTitle} ({searchResults.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={clearSearch}
+                    className="fluent-btn text-[12px] py-1 px-2.5"
                   >
-                    <div className="space-y-2.5">
-                      <Badge tone="accent">{r.badge}</Badge>
-                      <div>
-                        <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
-                          {r.title}
-                        </h3>
-                        <div className="text-[12.5px] font-medium text-[var(--accent)] mt-0.5">
-                          {r.subtitle}
-                        </div>
-                      </div>
-                      <p className="text-[12px] text-[var(--text-secondary)]">{r.persona}</p>
-                      <p className="text-[12px] text-[var(--text-primary)] font-medium">
-                        {r.outcome}
-                      </p>
+                    {doc.meta.clearSearch}
+                  </button>
+                </div>
 
-                      <div className="space-y-1.5 pt-1">
-                        {r.checklist.map((item, idx) => (
-                          <div
-                            key={idx}
-                            className="p-2 rounded-md border border-[var(--card-border)] flex items-center justify-between gap-2"
-                            style={{ background: 'var(--card-subtle)' }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => jumpToCase(item.caseId)}
-                              className="text-[12px] text-left text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer flex-1"
-                            >
-                              {item.label}
-                            </button>
-                            {item.targetTab && (
-                              <button
-                                type="button"
-                                onClick={() => navigateApp(item.targetTab!)}
-                                className="fluent-btn text-[11px] py-0.5 px-2 shrink-0"
-                              >
-                                <ArrowRight size={11} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
+                {searchResults.length === 0 ? (
+                  <div className="py-12 text-center space-y-3">
+                    <p className="text-[14px] text-[var(--text-secondary)]">
+                      {doc.meta.noSearchMatches}
+                    </p>
                     <button
                       type="button"
-                      onClick={() => jumpToCase(r.recommendedCaseIds[0] || 'case-1')}
-                      className="fluent-btn fluent-btn-primary w-full"
+                      onClick={clearSearch}
+                      className="fluent-btn fluent-btn-primary"
                     >
-                      {doc.guide.roleGoCaseBtn}
-                      <ArrowRight size={13} />
+                      {doc.meta.clearSearch}
                     </button>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Ready-to-Use SKILL.md Templates */}
-          {filteredTemplates.length > 0 && (
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">
-                  {doc.guide.templatesTitle}
-                </h2>
-                <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                  {doc.guide.templatesSubtitle}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {filteredTemplates.map((tpl) => {
-                  const title = locale === 'en-US' ? tpl.titleEn : tpl.titleZh;
-                  const desc = locale === 'en-US' ? tpl.descEn : tpl.descZh;
-                  const copied = copiedId === tpl.id;
-                  return (
-                    <div key={tpl.id} className="fluent-card p-4 space-y-2.5">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <Badge tone="accent">{tpl.badge}</Badge>
-                            <span className="text-[14px] font-semibold text-[var(--text-primary)]">
-                              {title}
-                            </span>
+                ) : (
+                  <div className="divide-y divide-[var(--divider)]">
+                    {searchResults.map(({ chapter, groupLabel }) => (
+                      <button
+                        key={chapter.id}
+                        type="button"
+                        onClick={() => goToChapter(chapter.id, true)}
+                        className="w-full py-4 text-left flex items-start justify-between gap-4 cursor-pointer group hover:bg-[var(--card-subtle)] px-3 -mx-3 rounded-lg transition-colors"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[11.5px] font-medium text-[var(--accent)]">
+                            {groupLabel}
                           </div>
-                          <p className="text-[12px] text-[var(--text-secondary)] mt-1">
-                            {desc}
+                          <div className="text-[15.5px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                            {chapter.title}
+                          </div>
+                          <p className="text-[13.5px] leading-[1.65] text-[var(--text-secondary)] line-clamp-2">
+                            {chapter.lead}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(tpl.id, tpl.code)}
-                          className="fluent-btn fluent-btn-primary text-[12px] py-1 px-3"
-                        >
-                          {copied ? <Check size={13} /> : <Copy size={13} />}
-                          {copied ? doc.guide.copiedText : doc.guide.copyBtn}
-                        </button>
-                      </div>
-
-                      <pre
-                        className="p-3 rounded-lg border border-[var(--card-border)] font-mono text-[12px] overflow-x-auto select-text"
-                        style={{ background: 'var(--card-subtle)', userSelect: 'text' }}
-                      >
-                        {tpl.code}
-                      </pre>
-                    </div>
-                  );
-                })}
+                        <ArrowRight
+                          size={15}
+                          className="text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 mt-2"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </section>
-          )}
-        </div>
-      )}
-
-      {/* ==================== FEATURES TAB ==================== */}
-      {docTab === 'features' && !featuresNoResults && (
-        <div className="space-y-6">
-          {/* Quick Jump Anchors */}
-          {!q && (
-            <div className="fluent-card p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11.5px] font-semibold text-[var(--text-muted)] mr-1">
-                  {t.docs.quickJumpModules}:
-                </span>
-                {doc.features.modules.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => jumpToElement(m.id)}
-                    className="fluent-btn text-[11.5px] py-0.5 px-2.5"
+            ) : (
+              <>
+                {q !== '' && searchPickedChapter && (
+                  <div
+                    className="mb-6 px-3.5 py-2 rounded-lg border border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-[12.5px]"
+                    style={{ background: 'var(--card-subtle)' }}
                   >
-                    {m.title}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11.5px] font-semibold text-[var(--text-muted)] mr-1">
-                  {t.docs.quickJumpSpecs}:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => jumpToElement('feat-agents-table')}
-                  className="fluent-btn text-[11.5px] py-0.5 px-2.5"
-                >
-                  {doc.features.tocAgentsTitle}
-                </button>
-                {doc.features.mechanisms.map((mech) => (
-                  <button
-                    key={mech.id}
-                    type="button"
-                    onClick={() => jumpToElement(mech.id)}
-                    className="fluent-btn text-[11.5px] py-0.5 px-2.5"
-                  >
-                    {mech.badge}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 8 UI Modules */}
-          {filteredModules.length > 0 && (
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">
-                  {doc.features.modulesTitle}
-                </h2>
-                <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                  {doc.features.modulesSubtitle}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {filteredModules.map((m) => (
-                  <div key={m.id} id={m.id} className="fluent-card p-4 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Badge tone="accent">{m.badge}</Badge>
-                          <h3 className="text-[15.5px] font-semibold text-[var(--text-primary)]">
-                            {m.title}
-                          </h3>
-                        </div>
-                        <p className="text-[12.5px] text-[var(--text-secondary)]">
-                          {m.summary}
-                        </p>
-                      </div>
+                    <span className="text-[var(--text-secondary)]">
+                      {doc.meta.searchActiveBanner}:{' '}
+                      <strong className="text-[var(--text-primary)]">{search}</strong>
+                    </span>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => navigateApp(m.navTab)}
-                        className="fluent-btn text-[12px] py-1 px-2.5 shrink-0"
+                        onClick={() => setSearchPickedChapter(false)}
+                        className="text-[var(--accent)] hover:underline cursor-pointer font-medium"
                       >
-                        {doc.features.openPageBtn}
-                        <ArrowRight size={13} />
+                        {doc.meta.searchBackBtn}
+                      </button>
+                      <span className="text-[var(--divider)]">|</span>
+                      <button
+                        type="button"
+                        onClick={clearSearch}
+                        className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {doc.meta.clearSearch}
                       </button>
                     </div>
+                  </div>
+                )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {m.controls.map((ctrl, idx) => (
-                        <div
-                          key={idx}
-                          className="p-2.5 rounded-lg border border-[var(--card-border)]"
-                          style={{ background: 'var(--card-subtle)' }}
-                        >
-                          <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                            {ctrl.name}
-                          </div>
-                          <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                            {ctrl.desc}
-                          </div>
-                        </div>
-                      ))}
+                {/* Chapter Header */}
+                <header className="pb-8 border-b border-[var(--divider)]">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="text-[12px] font-medium text-[var(--accent)]">
+                        {currentChapter.eyebrow}
+                        {currentChapter.readTime ? ` · ${currentChapter.readTime}` : ''}
+                      </div>
+                      <h1 className="text-[26px] font-semibold tracking-tight leading-[1.3] text-[var(--text-primary)]">
+                        {currentChapter.title}
+                      </h1>
                     </div>
-
-                    {m.tips.length > 0 && (
-                      <div
-                        className="px-3 py-2 rounded-md text-[12px] flex items-start gap-2"
-                        style={{
-                          background: 'var(--accent-soft)',
-                          borderLeft: '3px solid var(--accent)',
-                        }}
+                    {currentChapter.headerAction && (
+                      <button
+                        type="button"
+                        onClick={() => navigateApp(currentChapter.headerAction!.targetTab)}
+                        className="fluent-btn shrink-0 mt-1"
                       >
-                        <Lightbulb
-                          size={14}
-                          className="text-[var(--accent)] shrink-0 mt-0.5"
-                        />
-                        <span>
-                          <strong>{doc.features.tipsLabel}: </strong>
-                          {m.tips.join(' ')}
-                        </span>
-                      </div>
+                        {currentChapter.headerAction.label}
+                        <ArrowRight size={13} />
+                      </button>
                     )}
                   </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  <p className="text-[15px] leading-[1.8] text-[var(--text-secondary)] mt-3.5">
+                    {currentChapter.lead}
+                  </p>
+                </header>
 
-          {/* 11 Built-in Agent Presets Table */}
-          {filteredAgents.length > 0 && (
-            <section id="feat-agents-table" className="space-y-3">
-              <div>
-                <h2 className="text-[17px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                  <Cpu size={17} className="text-[var(--accent)]" />
-                  {doc.features.agentsTitle}
-                </h2>
-                <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                  {doc.features.agentsSubtitle}
-                </p>
-              </div>
+                {/* Chapter Content Blocks */}
+                <div className="mt-9 space-y-11">
+                  {currentChapter.blocks.map((block, idx) => renderBlock(block, idx))}
+                </div>
 
-              <div className="fluent-card overflow-x-auto">
-                <table className="w-full border-collapse text-[12.5px]">
-                  <thead>
-                    <tr
-                      className="border-b border-[var(--divider)]"
-                      style={{ background: 'var(--card-subtle)' }}
+                {/* Prev / Next Chapter Footer Navigation */}
+                <footer className="mt-14 pt-8 border-t border-[var(--divider)] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {prevChapter ? (
+                    <button
+                      type="button"
+                      onClick={() => goToChapter(prevChapter.id)}
+                      className="fluent-card fluent-card-interactive px-4 py-3.5 text-left cursor-pointer space-y-1 group"
                     >
-                      {doc.features.agentsHeaders.map((h) => (
-                        <th key={h} className="text-left px-3 py-2.5 font-semibold whitespace-nowrap">
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredAgents.map((a) => (
-                      <tr key={a.id} className="border-b border-[var(--divider)] last:border-b-0">
-                        <td className="px-3 py-2.5 font-semibold whitespace-nowrap">{a.name}</td>
-                        <td className="px-3 py-2.5">
-                          <code className="font-mono text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)]">
-                            {a.userSkillsDir}
-                          </code>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <code className="font-mono text-[11.5px] px-1.5 py-0.5 rounded bg-[var(--card-subtle)] border border-[var(--card-border)]">
-                            {a.projectSkillsRelDir}
-                          </code>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <Badge tone="neutral">{a.defaultMode}</Badge>
-                        </td>
-                        <td className="px-3 py-2.5 text-[var(--text-secondary)]">
-                          {locale === 'en-US' ? a.detectNotesEn : a.detectNotesZh}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
-          {/* Core Mechanisms & Specs */}
-          {filteredMechanisms.length > 0 && (
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">
-                  {doc.features.mechanismsTitle}
-                </h2>
-                <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                  {doc.features.mechanismsSubtitle}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {filteredMechanisms.map((mech) => (
-                  <div key={mech.id} id={mech.id} className="fluent-card p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge tone="accent">{mech.badge}</Badge>
-                      <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                        {mech.title}
-                      </h3>
-                    </div>
-                    <p className="text-[13px] text-[var(--text-primary)]">{mech.summary}</p>
-                    {mech.paragraphs.map((p, idx) => (
-                      <p key={idx} className="text-[12.5px] text-[var(--text-secondary)]">
-                        {p}
-                      </p>
-                    ))}
-                    {mech.bullets && mech.bullets.length > 0 && (
-                      <ul className="list-disc pl-5 space-y-1 text-[12.5px] text-[var(--text-secondary)]">
-                        {mech.bullets.map((b, idx) => (
-                          <li key={idx}>{b}</li>
-                        ))}
-                      </ul>
-                    )}
-
-                    {mech.table && (
-                      <div className="border border-[var(--card-border)] rounded-lg overflow-x-auto mt-1">
-                        <table className="w-full border-collapse text-[12.5px]">
-                          <thead>
-                            <tr
-                              className="border-b border-[var(--divider)]"
-                              style={{ background: 'var(--card-subtle)' }}
-                            >
-                              {mech.table.headers.map((h) => (
-                                <th key={h} className="text-left px-3 py-2 font-semibold">
-                                  {h}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {mech.table.rows.map((r, idx) => (
-                              <tr
-                                key={idx}
-                                className="border-b border-[var(--divider)] last:border-b-0"
-                              >
-                                {r.cols.map((col, ci) => (
-                                  <td key={ci} className="px-3 py-2 align-top">
-                                    {col}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+                        <ArrowLeft size={12} />
+                        {doc.meta.prevChapterLabel}
                       </div>
-                    )}
-
-                    {mech.codeBlock && (
-                      <div className="space-y-1.5 pt-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-semibold text-[var(--text-muted)]">
-                            {mech.codeBlock.label}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopy(mech.id, mech.codeBlock!.code)}
-                            className="fluent-btn text-[11.5px] py-0.5 px-2.5"
-                          >
-                            {copiedId === mech.id ? <Check size={12} /> : <Copy size={12} />}
-                            {copiedId === mech.id ? doc.guide.copiedText : doc.guide.copyBtn}
-                          </button>
-                        </div>
-                        <pre
-                          className="p-3 rounded-lg border border-[var(--card-border)] font-mono text-[12px] overflow-x-auto select-text"
-                          style={{ background: 'var(--card-subtle)', userSelect: 'text' }}
-                        >
-                          {mech.codeBlock.code}
-                        </pre>
+                      <div className="text-[14px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {prevChapter.navTitle}
                       </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                    </button>
+                  ) : (
+                    <div />
+                  )}
+
+                  {nextChapter && (
+                    <button
+                      type="button"
+                      onClick={() => goToChapter(nextChapter.id)}
+                      className="fluent-card fluent-card-interactive px-4 py-3.5 text-right cursor-pointer space-y-1 group sm:col-start-2"
+                    >
+                      <div className="inline-flex items-center justify-end gap-1.5 w-full text-[11.5px] font-medium text-[var(--text-muted)]">
+                        {doc.meta.nextChapterLabel}
+                        <ArrowRight size={12} />
+                      </div>
+                      <div className="text-[14px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {nextChapter.navTitle}
+                      </div>
+                    </button>
+                  )}
+                </footer>
+              </>
+            )}
+          </article>
         </div>
-      )}
+      </div>
     </div>
   );
 };

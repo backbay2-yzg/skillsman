@@ -69,3 +69,30 @@ func TestGetSystemTheme(t *testing.T) {
 		t.Fatalf("unexpected accent color format: %q", theme.AccentColor)
 	}
 }
+
+func TestJunctionWithPercentInPath(t *testing.T) {
+	tmp := t.TempDir()
+	targetDir := filepath.Join(tmp, "100%dev", "store", "my-skill")
+	if err := os.MkdirAll(targetDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "SKILL.md"), []byte("# Percent Safe\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	linkDir := filepath.Join(tmp, "%TEMP%", "agent", "my-skill")
+	if err := CreateJunction(linkDir, targetDir); err != nil {
+		t.Fatalf("CreateJunction with %% in path failed: %v", err)
+	}
+	gotTarget, err := ReadJunctionTarget(linkDir)
+	if err != nil || !PathsEqualFold(gotTarget, targetDir) {
+		t.Fatalf("ReadJunctionTarget mismatch: err=%v got=%q want=%q", err, gotTarget, targetDir)
+	}
+	data, err := os.ReadFile(filepath.Join(linkDir, "SKILL.md"))
+	if err != nil || string(data) != "# Percent Safe\n" {
+		t.Fatalf("reading through junction with %% failed: err=%v data=%q", err, string(data))
+	}
+	if err := RemoveJunction(linkDir); err != nil {
+		t.Fatalf("RemoveJunction failed: %v", err)
+	}
+}
